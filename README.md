@@ -2,8 +2,6 @@
 
 [**Download for ARM64**](https://github.com/maniascending/settlers2-sailfish/releases/latest) · [**Deutsche Anleitung**](README.de.md) · [Controls](#controls) · [Troubleshooting](#troubleshooting) · [Build from source](docs/build.md)
 
-Hold the hammer with your right thumb to see where you can build. Tap a site with your left hand, then let go of the hammer to clear the map. The controls sit in the margins, leaving the full map visible.
-
 ![A winter settlement with building sites, names and status visible. The highlighted hammer on the right controls building help.](docs/screenshots/building-sites.png)
 
 *Gold 1.51 with building help active. This gameplay screenshot was captured in a desktop SDL test using the port’s touch panels.*
