@@ -11,7 +11,7 @@ This community port runs the original DOS game in a modified build of [DOSBox St
 ## Before you start
 
 - **Test device** — Jolla Phone (2026), Sailfish OS 5.2, ARM64. The game profile targets Gold 1.51. Other phones, the History Edition and the 10th Anniversary remake are untested.
-- **How it plays** — Free play and campaign missions have been played with the port. Touch works on its own. A Razer Kishi V3 is optional. The controller guide on screen is in German.
+- **How it plays** — Free play and campaign missions have been played with the port. Touch works on its own. A controller (I use a Razer Kishi V3) is optional. The controller guide on screen is in German.
 - **Installation** — No root or Android support needed. This is a manual install. The launcher runs outside Sailjail with your user permissions. Use trusted game files and read the [security notes](SECURITY.md).
 - **Orientation** — Lock Sailfish to **Portrait** before starting. The port rotates the picture itself. Hold the phone sideways with the front camera on the left.
 
