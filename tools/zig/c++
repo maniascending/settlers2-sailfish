@@ -1,0 +1,3 @@
+#!/bin/sh
+# C++-Compiler fürs Jolla. Zig linkt libc++ statisch, die libstdc++ des Telefons wird nicht gebraucht.
+exec zig c++ -target aarch64-linux-gnu.2.41 "$@"

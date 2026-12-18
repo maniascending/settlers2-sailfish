@@ -1,0 +1,6 @@
+prefix=@SYS@
+Name: sdl2
+Description: SDL2 vom Jolla (Header 2.30.10 von libsdl.org)
+Version: 2.30.10
+Cflags: -I${prefix}/include/SDL2 -D_REENTRANT
+Libs: -L${prefix}/lib -lSDL2

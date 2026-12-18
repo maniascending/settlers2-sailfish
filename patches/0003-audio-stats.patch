@@ -1,0 +1,66 @@
+diff --git a/src/hardware/mixer.cpp b/src/hardware/mixer.cpp
+index b6d6adf..8414762 100644
+--- a/src/hardware/mixer.cpp
++++ b/src/hardware/mixer.cpp
+@@ -1185,6 +1185,16 @@ void MixerChannel::AddSilence()
+ {
+ 	std::lock_guard lock(mutex);
+ 
++	// DOSBOX_AUDIO_STATS: report every gap a channel fills with silence while
++	// it had sound before (looking for a periodic underrun, clock drift).
++	static const bool stats = getenv("DOSBOX_AUDIO_STATS") != nullptr;
++	if (stats && (audio_frames.size() < frames_needed) &&
++	    ((prev_frame.left != 0.0f) || (prev_frame.right != 0.0f))) {
++		fprintf(stderr, "CHANNELGAP: %.3f s %s fills %d frames\n",
++		        static_cast<double>(GetTicksUs()) / 1e6, name.c_str(),
++		        static_cast<int>(frames_needed - audio_frames.size()));
++	}
++
+ 	if (audio_frames.size() < frames_needed) {
+ 		if (prev_frame.left == 0.0f && prev_frame.right == 0.0f) {
+ 			while (audio_frames.size() < frames_needed) {
+@@ -2541,6 +2551,44 @@ static void SDLCALL mixer_callback([[maybe_unused]] void* userdata,
+ 	// This ensures that we do not block waiting for more audio
+ 	// In the queue has run dry, we write what we have available and the rest of the request is silence
+ 	const auto num_frames = std::min(check_cast<int>(mixer.final_output.Size()), frames_requested);
++
++	// DOSBOX_AUDIO_STATS: every 2 s, how much the callback asked for, got,
++	// and how irregular it was called (Jolla port diagnosis).
++	static const bool stats = getenv("DOSBOX_AUDIO_STATS") != nullptr;
++	if (stats) {
++		static int calls = 0;
++		static long requested = 0, delivered = 0, empty_calls = 0;
++		static double last = 0, min_gap = 1e9, max_gap = 0, window = 0;
++		static int min_queue = 1 << 30;
++		const double t = static_cast<double>(GetTicksUs()) / 1000.0;
++		if (last > 0) {
++			const double gap = t - last;
++			min_gap = std::min(min_gap, gap);
++			max_gap = std::max(max_gap, gap);
++		} else {
++			window = t;
++		}
++		last = t;
++		++calls;
++		requested += frames_requested;
++		delivered += num_frames;
++		if (num_frames < frames_requested) {
++			++empty_calls;
++		}
++		min_queue = std::min(min_queue, check_cast<int>(mixer.final_output.Size()));
++		if (t - window >= 2000) {
++			fprintf(stderr,
++			        "AUDIOSTATS: %d calls, %ld frames asked, %ld got (%.0f%%), "
++			        "%ld short calls, gap %.1f..%.1f ms, min queue %d, "
++			        "queue max %zu\n",
++			        calls, requested, delivered,
++			        requested ? 100.0 * delivered / requested : 0.0,
++			        empty_calls, min_gap, max_gap, min_queue,
++			        mixer.final_output.MaxCapacity());
++			calls = 0; requested = delivered = empty_calls = 0;
++			min_gap = 1e9; max_gap = 0; min_queue = 1 << 30; window = t;
++		}
++	}
+ 	if (num_frames > 0) {
+ 		std::vector<AudioFrame> audio_frames = {};
+ 		mixer.final_output.BulkDequeue(audio_frames, num_frames);

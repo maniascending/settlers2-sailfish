@@ -1,0 +1,852 @@
+diff --git a/include/mouse.h b/include/mouse.h
+index ba9ee76..43bb7df 100644
+--- a/include/mouse.h
++++ b/include/mouse.h
+@@ -156,6 +156,12 @@ bool MOUSEPS2_SendPacket();
+ void MOUSEDOS_BeforeNewVideoMode();
+ void MOUSEDOS_AfterNewVideoMode(const bool is_mode_changing);
+ 
++// Jolla port: how often the guest has read the mouse (INT 33h functions
++// 03h, 0Bh, 27h and user callbacks), for the touch layer to wait on, and a
++// log line of the INT 33h calls since the last report.
++uint32_t MOUSEDOS_GetReadCount();
++std::string MOUSEDOS_TraceReport();
++
+ // ***************************************************************************
+ // Virtual Machine Manager (VMware/VirtualBox) PS/2 mouse protocol extensions
+ // ***************************************************************************
+diff --git a/src/capture/capture.cpp b/src/capture/capture.cpp
+index 0af8714..478f2b7 100644
+--- a/src/capture/capture.cpp
++++ b/src/capture/capture.cpp
+@@ -533,6 +533,13 @@ static void handle_capture_single_raw_screenshot_event(const bool pressed)
+ 	}
+ }
+ 
++// Jolla port: the touch layer's probe mode takes a raw screenshot after each
++// jump, to see where the game's pointer landed.
++void CAPTURE_RequestRawScreenshot()
++{
++	handle_capture_single_raw_screenshot_event(true);
++}
++
+ static void handle_capture_single_upscaled_screenshot_event(const bool pressed)
+ {
+ 	// Ignore key-release events
+diff --git a/src/gui/sdlmain.cpp b/src/gui/sdlmain.cpp
+index efc8388..4cf686c 100644
+--- a/src/gui/sdlmain.cpp
++++ b/src/gui/sdlmain.cpp
+@@ -2684,11 +2684,12 @@ static std::optional<RenderedImage> get_rendered_output_from_backbuffer()
+ static void pad_overlay_draw(const SDL_Rect& draw_rect_landscape);
+ 
+ // Copy a texture to a rectangle given in landscape coordinates, turning it
+-// into the portrait window when rotated.
+-static void copy_landscape(SDL_Texture* tex, const SDL_Rect& r)
++// into the portrait window when rotated; src = part of the texture or all.
++static void copy_landscape(SDL_Texture* tex, const SDL_Rect& r,
++                           const SDL_Rect* src = nullptr)
+ {
+ 	if (!rotated()) {
+-		SDL_RenderCopy(sdl.renderer, tex, nullptr, &r);
++		SDL_RenderCopy(sdl.renderer, tex, src, &r);
+ 		return;
+ 	}
+ 	int wp = 0, hp = 0;
+@@ -2698,7 +2699,7 @@ static void copy_landscape(SDL_Texture* tex, const SDL_Rect& r)
+ 	const int cxp = (rotate_deg == 90) ? (wp - cyl) : cyl;
+ 	const int cyp = (rotate_deg == 90) ? cxl : (hp - cxl);
+ 	const SDL_Rect dst = {cxp - r.w / 2, cyp - r.h / 2, r.w, r.h};
+-	SDL_RenderCopyEx(sdl.renderer, tex, nullptr, &dst, rotate_deg, nullptr,
++	SDL_RenderCopyEx(sdl.renderer, tex, src, &dst, rotate_deg, nullptr,
+ 	                 SDL_FLIP_NONE);
+ }
+ 
+@@ -3924,21 +3925,470 @@ static void touch_move_by(const float x, const float y, const float factor)
+ 	                 static_cast<int32_t>(touch.ptr_y));
+ }
+ 
++// Direct touch (Jolla port), DOSBOX_TOUCH_DIRECT=1: a tap clicks where the
++// finger is. Settlers 2 computes its pointer from relative movement, so a
++// first jump drives the pointer into the top left corner, where the game
++// stops it, and then by the exact way to the finger; later jumps go by the
++// difference from where we put it. Each step waits until
++// the game has read the mouse once and DOSBOX_TOUCH_DIRECT_WAIT ms (default
++// 20) have passed, so the game clamps before the next step adds up.
++// Gestures: tap = left click there; one finger dragged = scroll (right
++// button held, DOSBOX_TOUCH_SCROLL_SCALE); held still for 450 ms = the
++// pointer comes to the finger and then follows it slowly
++// (DOSBOX_TOUCH_FINE_SCALE, 0.5), lifting clicks left; two fingers tapped =
++// right click there, two fingers dragged = scroll.
++// DOSBOX_TOUCH_DIRECT=probe: the same without clicks, for checking where the
++// pointer lands. DOSBOX_TOUCH_DIRECT_GAIN="gx,gy": game pixels per mickey
++// (default 1,1). DOSBOX_MOUSE_TRACE=<file>: the guest's INT 33h calls every
++// 5 s and every jump.
++#include <deque>
++void CAPTURE_RequestRawScreenshot();  // capture.cpp, Jolla port
++struct DirectJump {
++	std::deque<std::pair<float, float>> moves = {};  // mickeys each
++	int after = 0;  // 0 nothing, 1 left click, 2 right click
++	float tx = 0, ty = 0;  // target in game pixels (for the trace)
++	size_t corner_moves = 0;  // leading moves that go into the corner
++};
++struct DirectTouch {
++	bool enabled = false;
++	bool probe = false;
++	float gain_x = 1.0f, gain_y = 1.0f;
++	uint32_t wait_ms = 20;
++	uint32_t hold_ms = 450;
++	float fine_scale = 0.5f;
++	float offset_x = 0, offset_y = 0;
++	FILE* trace = nullptr;
++	uint32_t trace_at = 0;
++	bool capture_sent = false;
++	// The game's pointer in game pixels, as far as we moved it ourselves;
++	// unknown after scrolling or pad movement (DOSBOX_TOUCH_DIRECT_CORNER=1:
++	// every jump starts in the corner).
++	bool known = false;
++	bool always_corner = false;
++	float gx = 0, gy = 0, known_w = 0, known_h = 0;
++	uint32_t shot_at = 0;  // probe: raw screenshot due
++	float shot_x = 0, shot_y = 0;
++	// gesture of the fingers currently down
++	enum class Gesture { None, Pending, Scroll, Fine, Two } g = Gesture::None;
++	uint32_t down_at = 0;
++	float down_x = 0, down_y = 0;    // window coordinates (landscape)
++	float down_nx = 0, down_ny = 0;  // normalized touch coordinates
++	bool scrolling = false;          // right button held for scrolling
++	bool two_moved = false;
++	// jumps waiting or running; the front one is running
++	std::deque<DirectJump> jumps = {};
++	bool step_sent = false;
++	bool step_corner = false;  // the step sent goes into the corner
++	uint32_t step_reads = 0, step_at = 0;
++	uint32_t press_at = 0;  // click due (after the screenshot with a trace)
++	MouseButtonId press_button = MouseButtonId::Left;
++	uint32_t release_at = 0;
++	MouseButtonId release_button = MouseButtonId::Left;
++};
++static DirectTouch direct = {};
++
++static void direct_log(const char* fmt, ...)
++{
++	if (!direct.trace) {
++		return;
++	}
++	fprintf(direct.trace, "%8u ", SDL_GetTicks());
++	va_list args;
++	va_start(args, fmt);
++	vfprintf(direct.trace, fmt, args);
++	va_end(args);
++	fputc('\n', direct.trace);
++	fflush(direct.trace);
++}
++
++// Normalized touch coordinates to landscape window pixels, the space of
++// sdl.draw_rect_px.
++// On the Jolla touches arrive normalized to the whole screen (1032x2272),
++// but the window is shorter (2186): scaled by the window, taps landed up to
++// 4 % short along the long axis (probe shots, 12.11.2026). So the display
++// bounds and the window position are the scale. DOSBOX_TOUCH_SPACE=window:
++// scale by the window as before.
++static bool touch_space_window = false;
++static void touch_to_pixels(const float nx, const float ny, float& x, float& y)
++{
++	int w = 0, h = 0;
++	SDL_GetWindowSizeInPixels(sdl.window, &w, &h);
++	float sw = static_cast<float>(w), sh = static_cast<float>(h);
++	float ox = 0, oy = 0;
++	SDL_Rect b = {};
++	if (!touch_space_window &&
++	    SDL_GetDisplayBounds(SDL_GetWindowDisplayIndex(sdl.window), &b) == 0 &&
++	    b.w > 0 && b.h > 0 && ((b.w > b.h) == (w > h))) {
++		int wx = 0, wy = 0;
++		SDL_GetWindowPosition(sdl.window, &wx, &wy);
++		sw = static_cast<float>(b.w);
++		sh = static_cast<float>(b.h);
++		ox = static_cast<float>(wx - b.x);
++		oy = static_cast<float>(wy - b.y);
++	}
++	static bool logged = false;
++	if (!logged) {
++		logged = true;
++		direct_log("space display %d,%d %dx%d window %dx%d at %.0f,%.0f -> scale %.0fx%.0f",
++		           b.x, b.y, b.w, b.h, w, h, ox, oy, sw, sh);
++	}
++	const float px = nx * sw - ox;
++	const float py = ny * sh - oy;
++	if (rotate_deg == 90) {
++		x = py;
++		y = static_cast<float>(w) - px;
++	} else if (rotate_deg == 270) {
++		x = static_cast<float>(h) - py;
++		y = px;
++	} else {
++		x = px;
++		y = py;
++	}
++}
++
++// Queue a jump of the pointer to the touched point, then an action.
++static void direct_jump_to(const float nx, const float ny, const int after)
++{
++	float px = 0, py = 0;
++	touch_to_pixels(nx, ny, px, py);
++	// The screen reports the middle of the finger's contact, not where one
++	// aims; DOSBOX_TOUCH_OFFSET corrects that (landscape screen pixels).
++	px += direct.offset_x;
++	py += direct.offset_y;
++	const auto& r  = sdl.draw_rect_px;
++	const float gw = static_cast<float>(sdl.draw.render_width_px) /
++	                 (sdl.draw.width_was_doubled ? 2.0f : 1.0f);
++	const float gh = static_cast<float>(sdl.draw.render_height_px) /
++	                 (sdl.draw.height_was_doubled ? 2.0f : 1.0f);
++	if (r.w <= 0 || r.h <= 0 || gw <= 0 || gh <= 0) {
++		return;
++	}
++	DirectJump j = {};
++	j.after = after;
++	j.tx = std::clamp((px - r.x) * gw / r.w, 0.0f, gw - 1);
++	j.ty = std::clamp((py - r.y) * gh / r.h, 0.0f, gh - 1);
++	// Into the corner (with some reserve), then to the target; DOSBox
++	// clamps a single movement to 2048, so longer ways go in parts.
++	auto add_way = [&](float mx, float my) {
++		while (mx != 0.0f || my != 0.0f) {
++			const float sx = std::clamp(mx, -2000.0f, 2000.0f);
++			const float sy = std::clamp(my, -2000.0f, 2000.0f);
++			j.moves.emplace_back(sx, sy);
++			mx -= sx;
++			my -= sy;
++		}
++	};
++	// Where the game's pointer is, if we know it, is the start; otherwise
++	// the corner.
++	const bool from_known = direct.known && !direct.always_corner &&
++	                        direct.known_w == gw && direct.known_h == gh;
++	if (from_known) {
++		add_way((j.tx - direct.gx) / direct.gain_x,
++		        (j.ty - direct.gy) / direct.gain_y);
++	} else {
++		add_way(-(gw / direct.gain_x + 64), -(gh / direct.gain_y + 64));
++		j.corner_moves = j.moves.size();
++		add_way(j.tx / direct.gain_x, j.ty / direct.gain_y);
++	}
++	direct.known   = true;
++	direct.gx      = j.tx;
++	direct.gy      = j.ty;
++	direct.known_w = gw;
++	direct.known_h = gh;
++	direct_log("jump finger %.0f,%.0f rect %d,%d %dx%d game %.0fx%.0f "
++	           "target %.1f,%.1f %s moves %zu after %d",
++	           px, py, r.x, r.y, r.w, r.h, gw, gh, j.tx, j.ty,
++	           from_known ? "delta" : "corner", j.moves.size(), after);
++	direct.jumps.push_back(j);
++}
++
++// Queue an action at the pointer as it is (after running jumps).
++static void direct_action(const int after)
++{
++	DirectJump j = {};
++	j.after = after;
++	direct.jumps.push_back(j);
++}
++
++static bool direct_busy()
++{
++	return !direct.jumps.empty() || direct.press_at || direct.release_at;
++}
++
++// The click after a jump; afterwards the game's pointer counts as unknown,
++// because Settlers 2 moves it itself when a click opens a window.
++static void direct_press(const uint32_t now)
++{
++	direct.press_at       = 0;
++	direct.release_button = direct.press_button;
++	MOUSE_EventButton(direct.press_button, true);
++	direct.release_at = now + 60;
++	direct.known      = false;
++}
++
++static void direct_tick()
++{
++	const uint32_t now = SDL_GetTicks();
++	if (direct.trace && (now - direct.trace_at >= 5000)) {
++		direct.trace_at = now;
++		direct_log("%s", MOUSEDOS_TraceReport().c_str());
++	}
++	if (direct.shot_at && now >= direct.shot_at) {
++		direct.shot_at = 0;
++		CAPTURE_RequestRawScreenshot();
++		direct_log("shot target %.1f,%.1f", direct.shot_x, direct.shot_y);
++	}
++	if (direct.press_at) {
++		if (now < direct.press_at) {
++			return;
++		}
++		direct_press(now);
++	}
++	if (direct.release_at) {
++		if (now < direct.release_at) {
++			return;
++		}
++		direct.release_at = 0;
++		MOUSE_EventButton(direct.release_button, false);
++	}
++	// Held still long enough: fine positioning.
++	if (direct.g == DirectTouch::Gesture::Pending &&
++	    (now - direct.down_at >= direct.hold_ms)) {
++		direct.g     = DirectTouch::Gesture::Fine;
++		touch.last_x = direct.down_x;
++		touch.last_y = direct.down_y;
++		direct_jump_to(direct.down_nx, direct.down_ny, 0);
++	}
++	if (direct.jumps.empty()) {
++		return;
++	}
++	auto& j = direct.jumps.front();
++	if (direct.step_sent) {
++		const uint32_t reads = MOUSEDOS_GetReadCount() - direct.step_reads;
++		const uint32_t ms    = now - direct.step_at;
++		// Settlers 2 takes the mouse by user callback, one call per
++		// movement. Without one the game is not looking; give up waiting
++		// after 120 ms, so a jump never hangs. Into the corner only the
++		// callback counts, so the game has no time to draw the pointer
++		// there.
++		const uint32_t min_ms = direct.step_corner ? 0 : direct.wait_ms;
++		if (!((reads >= 1 && ms >= min_ms) || ms >= 120)) {
++			return;
++		}
++		direct.step_sent = false;
++		if (reads < 1) {
++			direct_log("step timeout, reads %u", reads);
++		}
++	}
++	if (!j.moves.empty()) {
++		const auto [mx, my] = j.moves.front();
++		j.moves.pop_front();
++		MOUSE_EventMoved(mx, my, static_cast<int32_t>(touch.ptr_x),
++		                 static_cast<int32_t>(touch.ptr_y));
++		direct.step_sent   = true;
++		direct.step_corner = j.corner_moves > 0;
++		if (j.corner_moves) {
++			--j.corner_moves;
++		}
++		direct.step_reads = MOUSEDOS_GetReadCount();
++		direct.step_at    = now;
++		return;
++	}
++	// Way done, now the action. With a trace, a raw screenshot shows where
++	// the pointer landed, taken before the click (a click may make the game
++	// move its pointer, e.g. into the action window).
++	const int after = j.after;
++	if (direct.trace && j.after) {
++		direct.shot_at = now + 80;
++		direct.shot_x  = j.tx;
++		direct.shot_y  = j.ty;
++	}
++	direct.jumps.pop_front();
++	if (after && !direct.probe) {
++		direct.press_button = (after == 2) ? MouseButtonId::Right
++		                                   : MouseButtonId::Left;
++		direct.press_at = direct.trace ? now + 100 : now;
++		if (direct.press_at == now) {
++			direct_press(now);
++		}
++	}
++}
++
++static void direct_handle(const SDL_TouchFingerEvent& e, const float x,
++                          const float y)
++{
++	constexpr float move_limit = 16;  // window px still counting as a tap
++	switch (e.type) {
++	case SDL_FINGERDOWN:
++		// DOSBox drops mouse movement until the mouse is captured, and a
++		// press captures it (and goes no further), so the first touch
++		// does that.
++		// Only once: should SDL not report the relative mode on this
++		// platform, every touch would click.
++		if (!direct.capture_sent && !SDL_GetRelativeMouseMode()) {
++			direct.capture_sent = true;
++			MOUSE_EventButton(MouseButtonId::Left, true);
++			MOUSE_EventButton(MouseButtonId::Left, false);
++			direct_log("capture");
++		}
++		touch.fingers[e.fingerId] = {e.x, e.y};
++		if (touch.fingers.size() == 1) {
++			direct.g       = DirectTouch::Gesture::Pending;
++			direct.down_at = SDL_GetTicks();
++			direct.down_x  = x;
++			direct.down_y  = y;
++			direct.down_nx = e.x;
++			direct.down_ny = e.y;
++		} else if (direct.g != DirectTouch::Gesture::Two) {
++			// A second finger: two-finger gesture, whatever the first
++			// one was doing.
++			if (direct.scrolling) {
++				direct.scrolling = false;
++				MOUSE_EventButton(MouseButtonId::Right, false);
++			}
++			direct.g         = DirectTouch::Gesture::Two;
++			direct.down_at   = SDL_GetTicks();
++			direct.two_moved = false;
++			direct.down_nx   = 0;
++			direct.down_ny   = 0;
++			for (const auto& [id, pos] : touch.fingers) {
++				direct.down_nx += pos.first;
++				direct.down_ny += pos.second;
++			}
++			direct.down_nx /= static_cast<float>(touch.fingers.size());
++			direct.down_ny /= static_cast<float>(touch.fingers.size());
++			touch_centroid(direct.down_x, direct.down_y);
++			touch.last_x = direct.down_x;
++			touch.last_y = direct.down_y;
++		}
++		break;
++	case SDL_FINGERMOTION: {
++		touch.fingers[e.fingerId] = {e.x, e.y};
++		switch (direct.g) {
++		case DirectTouch::Gesture::Pending:
++			if (std::abs(x - direct.down_x) + std::abs(y - direct.down_y) >
++			    move_limit) {
++				direct.g     = DirectTouch::Gesture::Scroll;
++				touch.last_x = direct.down_x;  // the whole way counts
++				touch.last_y = direct.down_y;
++				// The right button scrolls only over the map: bring the
++				// pointer to where the finger came down first (it may still
++				// be on the icon bar from the last tap).
++				direct_jump_to(direct.down_nx, direct.down_ny, 0);
++			} else {
++				break;
++			}
++			[[fallthrough]];
++		case DirectTouch::Gesture::Scroll:
++			// Start scrolling once earlier jumps and clicks are done.
++			if (!direct.scrolling && !direct_busy()) {
++				direct.scrolling = true;
++				direct.known     = false;  // the game may move its pointer
++				MOUSE_EventButton(MouseButtonId::Right, true);
++			}
++			if (direct.scrolling) {
++				touch_move_by(x, y, touch.scroll_scale);
++			}
++			break;
++		case DirectTouch::Gesture::Fine:
++			// Follow the finger once the pointer has arrived; until then
++			// the way adds up in last_x/last_y.
++			if (!direct_busy()) {
++				const float ox = touch.last_x, oy = touch.last_y;
++				touch_move_by(x, y, direct.fine_scale);
++				// The game's pointer moves by the same mickeys.
++				direct.gx = std::clamp(direct.gx + (x - ox) * direct.fine_scale *
++				                                   direct.gain_x,
++				                       0.0f, direct.known_w - 1);
++				direct.gy = std::clamp(direct.gy + (y - oy) * direct.fine_scale *
++				                                   direct.gain_y,
++				                       0.0f, direct.known_h - 1);
++			}
++			break;
++		case DirectTouch::Gesture::Two: {
++			float cx = 0, cy = 0;
++			touch_centroid(cx, cy);
++			if (!direct.two_moved &&
++			    std::abs(cx - direct.down_x) + std::abs(cy - direct.down_y) >
++			            move_limit) {
++				direct.two_moved = true;
++				touch.last_x     = direct.down_x;
++				touch.last_y     = direct.down_y;
++				direct_jump_to(direct.down_nx, direct.down_ny, 0);
++			}
++			if (direct.two_moved) {
++				if (!direct.scrolling && !direct_busy()) {
++					direct.scrolling = true;
++					direct.known     = false;
++					MOUSE_EventButton(MouseButtonId::Right, true);
++				}
++				if (direct.scrolling) {
++					touch_move_by(cx, cy, touch.scroll_scale);
++				}
++			}
++			break;
++		}
++		default: break;
++		}
++		break;
++	}
++	case SDL_FINGERUP: {
++		touch.fingers.erase(e.fingerId);
++		if (!touch.fingers.empty()) {
++			break;  // wait for the last finger
++		}
++		const uint32_t held = SDL_GetTicks() - direct.down_at;
++		if (direct.scrolling) {
++			direct.scrolling = false;
++			MOUSE_EventButton(MouseButtonId::Right, false);
++		}
++		switch (direct.g) {
++		case DirectTouch::Gesture::Pending:
++			direct_jump_to(direct.down_nx, direct.down_ny, 1);
++			break;
++		case DirectTouch::Gesture::Fine: direct_action(1); break;
++		case DirectTouch::Gesture::Two:
++			if (!direct.two_moved && held < 400) {
++				direct_jump_to(direct.down_nx, direct.down_ny, 2);
++			}
++			break;
++		default: break;
++		}
++		direct.g = DirectTouch::Gesture::None;
++		break;
++	}
++	default: break;
++	}
++}
++
+ // A click must last: Settlers 2 polls the button state and misses a press
+ // that is released in the same instant.
+ static uint32_t touch_release_at = 0;
+ static void touch_tick()
+ {
++	if (direct.enabled) {
++		direct_tick();
++		return;
++	}
+ 	if (touch_release_at && (SDL_GetTicks() >= touch_release_at)) {
+ 		touch_release_at = 0;
+ 		MOUSE_EventButton(MouseButtonId::Left, false);
+ 	}
+ }
+ 
++static bool touch_buttons_handle(const SDL_TouchFingerEvent& e);
++
+ static void touch_handle(const SDL_TouchFingerEvent& e)
+ {
++	if (touch_buttons_handle(e)) {
++		return;
++	}
+ 	float x = 0, y = 0;
+ 	touch_to_window(e.x, e.y, x, y);
++	if (direct.enabled) {
++		direct_handle(e, x, y);
++		return;
++	}
+ 	switch (e.type) {
+ 	case SDL_FINGERDOWN:
+ 		touch.fingers[e.fingerId] = {e.x, e.y};
+@@ -4017,51 +4467,155 @@ static PadLayer padl = {};
+ // Cheat sheets in the black side bars (DOSBOX_PAD_OVERLAY=<dir> with
+ // left-base.bmp, right-base.bmp, left-view.bmp, right-view.bmp): the normal
+ // layer, or the second one while View is held. Only with a pad attached.
+-static SDL_Texture* overlay_tex[4] = {};
++// Without a pad the bars carry touch buttons instead (left-touch.bmp,
++// right-touch.bmp, and -pressed variants for pressed buttons; see
++// TouchButtons).
++static SDL_Texture* overlay_tex[8] = {};
+ static bool overlay_tried = false;
+ 
+-static void pad_overlay_draw(const SDL_Rect& r)
++// Touch buttons in the side bars (Jolla port), DOSBOX_TOUCH_BUTTONS=
++// "space,s,c|esc,p,v": keys of the left and right bar, top to bottom, each
++// bar split into equal rows (tools/dosbox-pad-overlay.ts draws the images
++// from the same line in dosbox.env). A finger on a button holds its key
++// until it lifts. Only without a pad, whose cheat sheets use the bars.
++struct TouchButtons {
++	std::vector<KBD_KEYS> keys[2] = {};
++	std::map<SDL_FingerID, KBD_KEYS> held = {};
++	std::map<SDL_FingerID, std::pair<int, int>> where = {};  // side, row
++};
++static TouchButtons tbuttons = {};
++
++static bool touch_buttons_active()
++{
++	return !padl.pad && (!tbuttons.keys[0].empty() || !tbuttons.keys[1].empty());
++}
++
++static void overlay_load()
+ {
+ 	const char* dir = getenv("DOSBOX_PAD_OVERLAY");
+-	if (!dir || !padl.pad) {
++	if (overlay_tried || !dir) {
+ 		return;
+ 	}
+-	if (!overlay_tried) {
+-		overlay_tried = true;
+-		const char* names[4] = {"left-base", "right-base", "left-view",
+-		                        "right-view"};
+-		for (int i = 0; i < 4; ++i) {
+-			const std::string path = std::string(dir) + "/" + names[i] + ".bmp";
+-			if (SDL_Surface* s = SDL_LoadBMP(path.c_str())) {
+-				overlay_tex[i] = SDL_CreateTextureFromSurface(sdl.renderer, s);
+-				SDL_FreeSurface(s);
+-			} else {
+-				LOG_WARNING("PAD: Overlay %s not loaded: %s", path.c_str(),
+-				            SDL_GetError());
+-			}
++	overlay_tried = true;
++	const char* names[8] = {"left-base", "right-base", "left-view",
++	                        "right-view", "left-touch", "right-touch",
++	                        "left-touch-pressed", "right-touch-pressed"};
++	for (int i = 0; i < 8; ++i) {
++		const std::string path = std::string(dir) + "/" + names[i] + ".bmp";
++		if (SDL_Surface* s = SDL_LoadBMP(path.c_str())) {
++			overlay_tex[i] = SDL_CreateTextureFromSurface(sdl.renderer, s);
++			SDL_FreeSurface(s);
++		} else {
++			LOG_WARNING("PAD: Overlay %s not loaded: %s", path.c_str(),
++			            SDL_GetError());
+ 		}
+ 	}
+-	const int layer = padl.view_held ? 2 : 0;
++}
++
++// Where a side bar's image goes (landscape pixels), scaled to the bar's
++// width; without an image the whole bar. False if the bar is too narrow.
++static bool side_bar_rect(const SDL_Rect& r, const int side, SDL_Texture* t,
++                          SDL_Rect& dst)
++{
+ 	int wl = 0, hl = 0;
+ 	SDL_GetWindowSizeInPixels(sdl.window, &wl, &hl);
+ 	if (rotated()) {
+ 		std::swap(wl, hl);
+ 	}
+-	const int bar_left  = r.x;
+-	const int bar_right = wl - (r.x + r.w);
++	const int bar = side ? (wl - (r.x + r.w)) : r.x;
++	if (bar < 64) {
++		return false;
++	}
++	int w = bar, h = r.h;
++	if (t) {
++		int tw = 0, th = 0;
++		SDL_QueryTexture(t, nullptr, nullptr, &tw, &th);
++		w = std::min(bar, tw);
++		h = std::min(r.h, th * w / std::max(1, tw));
++	}
++	dst = {side ? (r.x + r.w) : (r.x - w), r.y, w, h};
++	return true;
++}
++
++static void pad_overlay_draw(const SDL_Rect& r)
++{
++	overlay_load();
++	if (padl.pad) {
++		const int layer = padl.view_held ? 2 : 0;
++		for (int side = 0; side < 2; ++side) {
++			SDL_Texture* t = overlay_tex[layer + side];
++			SDL_Rect dst = {};
++			if (t && side_bar_rect(r, side, t, dst)) {
++				copy_landscape(t, dst);
++			}
++		}
++		return;
++	}
++	if (!touch_buttons_active()) {
++		return;
++	}
+ 	for (int side = 0; side < 2; ++side) {
+-		SDL_Texture* t = overlay_tex[layer + side];
+-		const int bar = side ? bar_right : bar_left;
+-		if (!t || bar < 64) {
++		SDL_Texture* t = overlay_tex[4 + side];
++		SDL_Rect dst = {};
++		if (t && side_bar_rect(r, side, t, dst)) {
++			copy_landscape(t, dst);
++		}
++	}
++	// A pressed button: its row from the pressed image, same shape.
++	for (const auto& [id, sr] : tbuttons.where) {
++		const auto [side, row] = sr;
++		SDL_Texture* t = overlay_tex[6 + side];
++		SDL_Rect dst = {};
++		const auto n = static_cast<int>(tbuttons.keys[side].size());
++		if (!t || !n || !side_bar_rect(r, side, overlay_tex[4 + side], dst)) {
+ 			continue;
+ 		}
+ 		int tw = 0, th = 0;
+ 		SDL_QueryTexture(t, nullptr, nullptr, &tw, &th);
+-		const int w = std::min(bar, tw);
+-		const int h = std::min(r.h, th * w / std::max(1, tw));
+-		const SDL_Rect dst = {side ? (r.x + r.w) : (r.x - w), r.y, w, h};
+-		copy_landscape(t, dst);
++		const SDL_Rect src = {0, row * th / n, tw, th / n};
++		copy_landscape(t, {dst.x, dst.y + row * dst.h / n, dst.w, dst.h / n}, &src);
++	}
++}
++
++// A finger on a touch button: press its key; the same finger lifting
++// releases it. True if the event belongs to a button.
++static bool touch_buttons_handle(const SDL_TouchFingerEvent& e)
++{
++	if (e.type != SDL_FINGERDOWN) {
++		const auto k = tbuttons.held.find(e.fingerId);
++		if (k == tbuttons.held.end()) {
++			return false;
++		}
++		if (e.type == SDL_FINGERUP) {
++			KEYBOARD_AddKey(k->second, false);
++			tbuttons.held.erase(k);
++			tbuttons.where.erase(e.fingerId);
++		}
++		return true;
++	}
++	if (!touch_buttons_active()) {
++		return false;
++	}
++	float x = 0, y = 0;
++	touch_to_pixels(e.x, e.y, x, y);
++	const auto& r = sdl.draw_rect_px;
++	for (int side = 0; side < 2; ++side) {
++		const auto n = static_cast<int>(tbuttons.keys[side].size());
++		SDL_Rect dst = {};
++		if (!n || !side_bar_rect(r, side, overlay_tex[4 + side], dst)) {
++			continue;
++		}
++		if (x < dst.x || x >= dst.x + dst.w || y < dst.y || y >= dst.y + dst.h) {
++			continue;
++		}
++		const int row = std::clamp(static_cast<int>((y - dst.y) * n / dst.h), 0, n - 1);
++		const KBD_KEYS key = tbuttons.keys[side][row];
++		KEYBOARD_AddKey(key, true);
++		tbuttons.held[e.fingerId]  = key;
++		tbuttons.where[e.fingerId] = {side, row};
++		return true;
+ 	}
++	return false;
+ }
+ 
+ static KBD_KEYS pad_key_by_name(const std::string& n)
+@@ -4128,6 +4682,7 @@ static void pad_parse_keys(const char* spec)
+ // Move the pointer by (dx, dy) content pixels, shared with the touch layer.
+ static void pointer_move(const float dx, const float dy)
+ {
++	direct.known = false;
+ 	int w = 0, h = 0;
+ 	SDL_GetWindowSize(sdl.window, &w, &h);
+ 	if (rotated()) {
+@@ -5611,6 +6166,57 @@ int sdl_main(int argc, char* argv[])
+ 
+ 		// Touch gestures replace SDL's touch-to-mouse mapping.
+ 		touch.enabled = getenv("DOSBOX_TOUCH_GESTURES") != nullptr;
++		if (const char* d = getenv("DOSBOX_TOUCH_DIRECT")) {
++			direct.enabled = true;
++			direct.probe   = std::string(d) == "probe";
++			direct.always_corner = getenv("DOSBOX_TOUCH_DIRECT_CORNER") != nullptr;
++			touch.enabled  = true;
++		}
++		if (const char* g = getenv("DOSBOX_TOUCH_DIRECT_GAIN")) {
++			float gx = 0, gy = 0;
++			const int n = sscanf(g, "%f,%f", &gx, &gy);
++			if (n >= 1 && gx > 0) {
++				direct.gain_x = gx;
++				direct.gain_y = (n == 2 && gy > 0) ? gy : gx;
++			}
++		}
++		if (const char* w = getenv("DOSBOX_TOUCH_DIRECT_WAIT")) {
++			direct.wait_ms = static_cast<uint32_t>(atoi(w));
++		}
++		if (const char* f = getenv("DOSBOX_TOUCH_FINE_SCALE")) {
++			direct.fine_scale = static_cast<float>(atof(f));
++		}
++		if (const char* b = getenv("DOSBOX_TOUCH_BUTTONS")) {
++			// "left keys|right keys", comma-separated key names
++			int side = 0;
++			std::string name;
++			for (const char* p = b;; ++p) {
++				if (*p == ',' || *p == '|' || *p == '\0') {
++					const auto k = pad_key_by_name(name);
++					if (k != KBD_NONE) {
++						tbuttons.keys[side].push_back(k);
++					}
++					name.clear();
++					if (*p == '|') {
++						side = 1;
++					}
++					if (*p == '\0') {
++						break;
++					}
++				} else if (*p != ' ') {
++					name += *p;
++				}
++			}
++		}
++		if (const char* s = getenv("DOSBOX_TOUCH_SPACE")) {
++			touch_space_window = std::string(s) == "window";
++		}
++		if (const char* o = getenv("DOSBOX_TOUCH_OFFSET")) {
++			sscanf(o, "%f,%f", &direct.offset_x, &direct.offset_y);
++		}
++		if (const char* t = getenv("DOSBOX_MOUSE_TRACE")) {
++			direct.trace = fopen(t, "w");
++		}
+ 		if (const char* r = getenv("DOSBOX_ROTATE")) {
+ 			rotate_deg = atoi(r);
+ 		}
+diff --git a/src/hardware/input/mouseif_dos_driver.cpp b/src/hardware/input/mouseif_dos_driver.cpp
+index 9552120..966812c 100644
+--- a/src/hardware/input/mouseif_dos_driver.cpp
++++ b/src/hardware/input/mouseif_dos_driver.cpp
+@@ -34,6 +34,7 @@
+ #include "math_utils.h"
+ #include "pic.h"
+ #include "regs.h"
++#include "string_utils.h"
+ 
+ #include "../../ints/int10.h"
+ 
+@@ -1336,10 +1337,47 @@ void MOUSEDOS_NotifyWheel(const int16_t w_rel)
+ 	}
+ }
+ 
++// Jolla port: count the guest's INT 33h calls and mouse reads.
++static uint32_t trace_calls[0x40] = {};
++static uint32_t trace_callbacks   = 0;
++static uint32_t read_count        = 0;
++
++uint32_t MOUSEDOS_GetReadCount()
++{
++	return read_count;
++}
++
++std::string MOUSEDOS_TraceReport()
++{
++	std::string s = "calls";
++	for (int i = 0; i < 0x40; ++i) {
++		if (trace_calls[i]) {
++			s += " " + format_str("%02x:%u", i, trace_calls[i]);
++			trace_calls[i] = 0;
++		}
++	}
++	s += format_str(" cb:%u | pos %.1f,%.1f range %d..%d,%d..%d"
++	                " px/mickey %.3f,%.3f sens %.3f,%.3f relative %d",
++	                trace_callbacks, pos_x, pos_y, state.minpos_x,
++	                state.maxpos_x, state.minpos_y, state.maxpos_y,
++	                state.pixels_per_mickey_x, state.pixels_per_mickey_y,
++	                state.sensitivity_coeff_x, state.sensitivity_coeff_y,
++	                use_relative ? 1 : 0);
++	trace_callbacks = 0;
++	return s;
++}
++
+ static Bitu int33_handler()
+ {
+ 	using namespace bit::literals;
+ 
++	if (reg_ax < 0x40) {
++		++trace_calls[reg_ax];
++	}
++	if (reg_ax == 0x03 || reg_ax == 0x0b || reg_ax == 0x27) {
++		++read_count;
++	}
++
+ 	switch (reg_ax) {
+ 	case 0x00: // MS MOUSE - reset driver and read status
+ 		reset_hardware();
+@@ -1972,6 +2010,8 @@ uint8_t MOUSEDOS_DoInterrupt()
+ void MOUSEDOS_DoCallback(const uint8_t mask)
+ {
+ 	mouse_shared.dos_cb_running = true;
++	++trace_callbacks;
++	++read_count;
+ 	const bool mouse_moved = mask & static_cast<uint8_t>(MouseEventId::MouseHasMoved);
+ 	const bool wheel_moved = mask & static_cast<uint8_t>(MouseEventId::WheelHasMoved);
+ 

@@ -1,0 +1,116 @@
+--- a/src/gui/sdlmain.cpp	2026-11-03 20:59:47
++++ b/src/gui/sdlmain.cpp	2026-11-03 20:51:21
+@@ -5354,9 +5354,45 @@
+ #else
+ static void prof_start() {}
+ #endif
++
++// Jolla port: settings from <program dir>/dosbox.env (KEY=VALUE per line,
++// # comments). A launcher in the app grid must start the program itself,
++// not a script (the home screen matches windows by command line), so the
++// DOSBOX_* switches the scripts export live in this file instead. Variables
++// already set in the environment win.
++static void jolla_load_env()
++{
++	char exe[4096];
++	const auto n = readlink("/proc/self/exe", exe, sizeof(exe) - 16);
++	if (n <= 0) {
++		return;
++	}
++	exe[n] = '\0';
++	char* slash = strrchr(exe, '/');
++	if (!slash) {
++		return;
++	}
++	strcpy(slash + 1, "dosbox.env");
++	FILE* f = fopen(exe, "r");
++	if (!f) {
++		return;
++	}
++	char line[1024];
++	while (fgets(line, sizeof(line), f)) {
++		line[strcspn(line, "\r\n")] = '\0';
++		char* eq = strchr(line, '=');
++		if (line[0] == '#' || !eq || eq == line) {
++			continue;
++		}
++		*eq = '\0';
++		setenv(line, eq + 1, 0);
++	}
++	fclose(f);
++}
+ 
+ int sdl_main(int argc, char* argv[])
+ {
++	jolla_load_env();
+ 	prof_start();
+ 	// Ensure we perform SDL cleanup and restore console settings
+ 	atexit(QuitSDL);
+--- a/src/hardware/mixer.cpp	2026-11-03 20:59:47
++++ b/src/hardware/mixer.cpp	2026-11-03 21:12:00
+@@ -28,6 +28,9 @@
+ #include <cstring>
+ #include <optional>
+ #include <sys/types.h>
++#include <sys/wait.h>
++#include <fcntl.h>
++#include <unistd.h>
+ 
+ #include <SDL.h>
+ #include <speex/speex_resampler.h>
+@@ -2736,6 +2739,46 @@
+ }
+ 
+ // Sets `mixer.sample_rate_hz` and `mixer.blocksize` on success
++// Jolla port: DOSBOX_PULSE_SINK=<sink> moves this program's Pulse stream to
++// that sink once it shows up. Sailfish's policy puts SDL audio on
++// sink.deep_buffer (~86 ms bursts, dropouts); a stream moved to sink.fast
++// stays there. pactl runs with LC_ALL=C: launched
++// from the app grid the locale is German and the list says "Ziel-Eingabe". Runs pactl in a detached grandchild so
++// nothing here has to wait for it.
++static void jolla_move_to_pulse_sink()
++{
++	const char* sink = getenv("DOSBOX_PULSE_SINK");
++	if (!sink || !*sink || strchr(sink, '\'')) {
++		return;
++	}
++	char script[1024];
++	snprintf(script, sizeof(script),
++	         "for i in $(seq 1 40); do "
++	         "ID=$(LC_ALL=C pactl list sink-inputs 2>/dev/null | awk '/^Sink Input #/{id=substr($3,2)} "
++	         "/application.process.id = \"%d\"/{print id}'); "
++	         "if [ -n \"$ID\" ]; then pactl move-sink-input \"$ID\" '%s'; exit 0; fi; "
++	         "sleep 0.25; done; echo no stream for pid %d",
++	         static_cast<int>(getpid()), sink, static_cast<int>(getpid()));
++	const pid_t child = fork();
++	if (child == 0) {
++		if (fork() == 0) {
++			// Do not create a shared log file in the launcher.
++			const int log = open("/dev/null", O_WRONLY);
++			if (log >= 0) {
++				dup2(log, 1);
++				dup2(log, 2);
++			}
++			setvbuf(stdout, nullptr, _IONBF, 0);
++			printf("sink helper for pid %d -> %s\n", static_cast<int>(getppid()), sink);
++			execl("/bin/sh", "sh", "-c", script, static_cast<char*>(nullptr));
++		}
++		_exit(0);
++	}
++	if (child > 0) {
++		waitpid(child, nullptr, 0);
++	}
++}
++
+ static bool init_sdl_sound(const int requested_sample_rate_hz,
+                            const int requested_blocksize_in_frames,
+                            const bool allow_negotiate)
+@@ -2779,6 +2822,8 @@
+ 		set_section_property_value("mixer", "nosound", "off");
+ 		return false;
+ 	}
++
++	jolla_move_to_pulse_sink();
+ 
+ 	// Opening SDL audio device succeeded
+ 	//

@@ -1,0 +1,693 @@
+diff --git a/src/gui/sdlmain.cpp b/src/gui/sdlmain.cpp
+index 04b7641..7863c0f 100644
+--- a/src/gui/sdlmain.cpp
++++ b/src/gui/sdlmain.cpp
+@@ -709,6 +709,13 @@ static DosBox::Rect calc_draw_rect_in_pixels(const DosBox::Rect& canvas_size_px)
+ 	return {iroundf(r.x), iroundf(r.y), iroundf(r.w), iroundf(r.h)};
+ }
+ 
++// Rotation for portrait-only screens (Jolla port), DOSBOX_ROTATE=90 or 270:
++// DOSBox works as if the window were landscape (the canvas has width and
++// height swapped) and the texture is rotated into the portrait window when
++// presenting. 90 = clockwise (phone held with its top to the left).
++static int rotate_deg = 0;
++static bool rotated() { return (rotate_deg == 90) || (rotate_deg == 270); }
++
+ // Returns the actual output size in pixels.
+ // Needed for DPI-scaled windows, when logical window and actual output sizes
+ // might not match.
+@@ -739,6 +746,9 @@ static DosBox::Rect get_canvas_size_in_pixels(
+ 		SDL_GetWindowSize(sdl.window, &canvas_size_px.w, &canvas_size_px.h);
+ 	}
+ #endif
++	if (rotated()) {
++		std::swap(canvas_size_px.w, canvas_size_px.h);
++	}
+ 	const auto r = to_rect(canvas_size_px);
+ 	assert(r.HasPositiveSize());
+ 	return r;
+@@ -1776,10 +1786,12 @@ uint8_t GFX_SetSize(const int render_width_px, const int render_height_px,
+ 			E_Exit("SDL: Failed to create window");
+ 		}
+ 
+-		// Use renderer's default format
++		// Ask for ARGB8888 explicitly: the renderer's first format is not
++		// always it (SDL's OpenGL ES 2 renderer, e.g. on Sailfish OS), and
++		// then red and blue come out swapped. SDL converts if needed.
+ 		SDL_RendererInfo rinfo;
+ 		SDL_GetRendererInfo(sdl.renderer, &rinfo);
+-		const auto texture_format = rinfo.texture_formats[0];
++		const auto texture_format = SDL_PIXELFORMAT_ARGB8888;
+ 
+ 		sdl.texture.texture = SDL_CreateTexture(sdl.renderer,
+ 		                                        texture_format,
+@@ -2669,12 +2681,41 @@ static std::optional<RenderedImage> get_rendered_output_from_backbuffer()
+ 	return image;
+ }
+ 
++static void pad_overlay_draw(const SDL_Rect& draw_rect_landscape);
++
++// Copy a texture to a rectangle given in landscape coordinates, turning it
++// into the portrait window when rotated.
++static void copy_landscape(SDL_Texture* tex, const SDL_Rect& r)
++{
++	if (!rotated()) {
++		SDL_RenderCopy(sdl.renderer, tex, nullptr, &r);
++		return;
++	}
++	int wp = 0, hp = 0;
++	SDL_GetWindowSizeInPixels(sdl.window, &wp, &hp);
++	const int cxl = r.x + r.w / 2;
++	const int cyl = r.y + r.h / 2;
++	const int cxp = (rotate_deg == 90) ? (wp - cyl) : cyl;
++	const int cyp = (rotate_deg == 90) ? cxl : (hp - cxl);
++	const SDL_Rect dst = {cxp - r.w / 2, cyp - r.h / 2, r.w, r.h};
++	SDL_RenderCopyEx(sdl.renderer, tex, nullptr, &dst, rotate_deg, nullptr,
++	                 SDL_FLIP_NONE);
++}
++
+ static bool present_frame_texture()
+ {
+ 	const auto is_presenting = render_pacer->CanRun();
+ 	if (is_presenting) {
+ 		SDL_RenderClear(sdl.renderer);
+-		SDL_RenderCopy(sdl.renderer, sdl.texture.texture, nullptr, nullptr);
++		if (rotated()) {
++			// draw_rect_px is in landscape coordinates; let SDL turn the
++			// texture into the portrait window, then the pad cheat sheets.
++			SDL_RenderSetViewport(sdl.renderer, nullptr);
++			copy_landscape(sdl.texture.texture, sdl.draw_rect_px);
++			pad_overlay_draw(sdl.draw_rect_px);
++		} else {
++			SDL_RenderCopy(sdl.renderer, sdl.texture.texture, nullptr, nullptr);
++		}
+ 
+ 		if (CAPTURE_IsCapturingPostRenderImage()) {
+ 			// glReadPixels() implicitly blocks until all pipelined rendering
+@@ -3813,6 +3854,445 @@ static void handle_user_event(const SDL_Event& event)
+ 	}
+ }
+ 
++// Touch gestures (Jolla port), DOSBOX_TOUCH_GESTURES=1. SDL's own mapping of
++// touches to the mouse knows only the left button and jumps the pointer by
++// the distance to the last touch, because games like Settlers 2 compute
++// their pointer from relative movement. This works like a touchpad instead:
++// putting a finger down moves nothing, dragging moves the pointer by the
++// distance (DOSBOX_TOUCH_SCALE, default 1), a short tap clicks left where the
++// pointer is, two fingers dragged hold the right button (scrolling in
++// Settlers 2, DOSBOX_TOUCH_SCROLL_SCALE, default 0.5).
++#include <map>
++struct TouchGestures {
++	bool enabled = false;
++	float scale = 1.0f, scroll_scale = 0.5f;
++	std::map<SDL_FingerID, std::pair<float, float>> fingers = {};
++	bool tap = false;          // one finger down, not moved yet
++	uint32_t tap_since = 0;
++	float moved = 0;           // distance moved since touch down
++	bool right = false;
++	float last_x = 0, last_y = 0;
++	float ptr_x = 0, ptr_y = 0;  // our idea of the pointer (window px)
++};
++static TouchGestures touch = {};
++
++static void touch_to_window(const float nx, const float ny, float& x, float& y)
++{
++	int w = 0, h = 0;
++	SDL_GetWindowSize(sdl.window, &w, &h);
++	const float px = nx * static_cast<float>(w);
++	const float py = ny * static_cast<float>(h);
++	if (rotate_deg == 90) {
++		x = py;
++		y = static_cast<float>(w) - px;
++	} else if (rotate_deg == 270) {
++		x = static_cast<float>(h) - py;
++		y = px;
++	} else {
++		x = px;
++		y = py;
++	}
++}
++
++static void touch_centroid(float& x, float& y)
++{
++	float nx = 0, ny = 0;
++	for (const auto& [id, pos] : touch.fingers) {
++		nx += pos.first;
++		ny += pos.second;
++	}
++	const auto n = static_cast<float>(std::max<size_t>(1, touch.fingers.size()));
++	touch_to_window(nx / n, ny / n, x, y);
++}
++
++// Move the pointer by the finger's way since the last event, times factor.
++static void touch_move_by(const float x, const float y, const float factor)
++{
++	const float dx = (x - touch.last_x) * factor;
++	const float dy = (y - touch.last_y) * factor;
++	touch.last_x   = x;
++	touch.last_y   = y;
++	touch.moved += std::abs(dx) + std::abs(dy);
++	int w = 0, h = 0;
++	SDL_GetWindowSize(sdl.window, &w, &h);
++	if (rotated()) {
++		std::swap(w, h);
++	}
++	touch.ptr_x = std::clamp(touch.ptr_x + dx, 0.0f, static_cast<float>(w - 1));
++	touch.ptr_y = std::clamp(touch.ptr_y + dy, 0.0f, static_cast<float>(h - 1));
++	MOUSE_EventMoved(dx, dy, static_cast<int32_t>(touch.ptr_x),
++	                 static_cast<int32_t>(touch.ptr_y));
++}
++
++// A click must last: Settlers 2 polls the button state and misses a press
++// that is released in the same instant.
++static uint32_t touch_release_at = 0;
++static void touch_tick()
++{
++	if (touch_release_at && (SDL_GetTicks() >= touch_release_at)) {
++		touch_release_at = 0;
++		MOUSE_EventButton(MouseButtonId::Left, false);
++	}
++}
++
++static void touch_handle(const SDL_TouchFingerEvent& e)
++{
++	float x = 0, y = 0;
++	touch_to_window(e.x, e.y, x, y);
++	switch (e.type) {
++	case SDL_FINGERDOWN:
++		touch.fingers[e.fingerId] = {e.x, e.y};
++		if (touch.fingers.size() == 1) {
++			touch.last_x    = x;
++			touch.last_y    = y;
++			touch.moved     = 0;
++			touch.tap       = true;
++			touch.tap_since = SDL_GetTicks();
++		} else if (!touch.right) {
++			touch.tap = false;
++			touch_centroid(touch.last_x, touch.last_y);
++			touch.right = true;
++			MOUSE_EventButton(MouseButtonId::Right, true);
++		}
++		break;
++	case SDL_FINGERMOTION:
++		touch.fingers[e.fingerId] = {e.x, e.y};
++		if (touch.right) {
++			float cx = 0, cy = 0;
++			touch_centroid(cx, cy);
++			touch_move_by(cx, cy, touch.scroll_scale);
++		} else if (touch.fingers.size() == 1) {
++			touch_move_by(x, y, touch.scale);
++			if (touch.moved > 12) {
++				touch.tap = false;  // a move, not a tap
++			}
++		}
++		break;
++	case SDL_FINGERUP:
++		touch.fingers.erase(e.fingerId);
++		if (touch.right) {
++			if (touch.fingers.empty()) {
++				touch.right = false;
++				MOUSE_EventButton(MouseButtonId::Right, false);
++			} else {
++				touch_centroid(touch.last_x, touch.last_y);  // no jump
++			}
++		} else if (touch.tap && (SDL_GetTicks() - touch.tap_since < 400)) {
++			touch.tap = false;
++			MOUSE_EventButton(MouseButtonId::Left, true);
++			touch_release_at = SDL_GetTicks() + 60;
++		}
++		break;
++	default: break;
++	}
++}
++
++// Gamepad layer (Jolla port, Razer Kishi), DOSBOX_PAD=1: the pad drives the
++// mouse like the touchpad mode. Left stick moves the pointer (speed grows
++// with deflection, DOSBOX_PAD_SPEED px/s at full, default 900), right stick
++// scrolls (right button held while it moves the pointer), A/B = left/right
++// button, d-pad = small steps, LT/RT held = slower/faster, Start = Escape.
++// Directions are those of the content (the phone is held in landscape).
++struct PadLayer {
++	bool enabled = false;
++	SDL_GameController* pad = nullptr;
++	float speed = 900.0f;
++	uint64_t last_ns = 0;
++	float acc_x = 0, acc_y = 0;
++	bool scroll_right = false;
++	bool b_right = false;
++	// d-pad held: first step at once, repeating after 300 ms every 40 ms
++	int dpad_dx = 0, dpad_dy = 0;
++	uint64_t dpad_next = 0;
++	// keys on the buttons (DOSBOX_PAD_KEYS, e.g. "x=space,view+x=v"):
++	// a second layer while View is held; View tapped alone sends its own key
++	std::map<int, KBD_KEYS> keys = {};
++	std::map<int, KBD_KEYS> layer = {};
++	bool view_held = false;
++	bool view_used = false;
++	std::map<int, KBD_KEYS> pressed = {};  // what a held button sent
++};
++static PadLayer padl = {};
++
++// Cheat sheets in the black side bars (DOSBOX_PAD_OVERLAY=<dir> with
++// left-base.bmp, right-base.bmp, left-view.bmp, right-view.bmp): the normal
++// layer, or the second one while View is held. Only with a pad attached.
++static SDL_Texture* overlay_tex[4] = {};
++static bool overlay_tried = false;
++
++static void pad_overlay_draw(const SDL_Rect& r)
++{
++	const char* dir = getenv("DOSBOX_PAD_OVERLAY");
++	if (!dir || !padl.pad) {
++		return;
++	}
++	if (!overlay_tried) {
++		overlay_tried = true;
++		const char* names[4] = {"left-base", "right-base", "left-view",
++		                        "right-view"};
++		for (int i = 0; i < 4; ++i) {
++			const std::string path = std::string(dir) + "/" + names[i] + ".bmp";
++			if (SDL_Surface* s = SDL_LoadBMP(path.c_str())) {
++				overlay_tex[i] = SDL_CreateTextureFromSurface(sdl.renderer, s);
++				SDL_FreeSurface(s);
++			} else {
++				LOG_WARNING("PAD: Overlay %s not loaded: %s", path.c_str(),
++				            SDL_GetError());
++			}
++		}
++	}
++	const int layer = padl.view_held ? 2 : 0;
++	int wl = 0, hl = 0;
++	SDL_GetWindowSizeInPixels(sdl.window, &wl, &hl);
++	if (rotated()) {
++		std::swap(wl, hl);
++	}
++	const int bar_left  = r.x;
++	const int bar_right = wl - (r.x + r.w);
++	for (int side = 0; side < 2; ++side) {
++		SDL_Texture* t = overlay_tex[layer + side];
++		const int bar = side ? bar_right : bar_left;
++		if (!t || bar < 64) {
++			continue;
++		}
++		int tw = 0, th = 0;
++		SDL_QueryTexture(t, nullptr, nullptr, &tw, &th);
++		const int w = std::min(bar, tw);
++		const int h = std::min(r.h, th * w / std::max(1, tw));
++		const SDL_Rect dst = {side ? (r.x + r.w) : (r.x - w), r.y, w, h};
++		copy_landscape(t, dst);
++	}
++}
++
++static KBD_KEYS pad_key_by_name(const std::string& n)
++{
++	static const std::map<std::string, KBD_KEYS> names = {
++	        {"space", KBD_space}, {"esc", KBD_esc}, {"enter", KBD_enter},
++	        {"tab", KBD_tab}, {"f1", KBD_f1}, {"f2", KBD_f2}, {"f3", KBD_f3},
++	        {"f4", KBD_f4}, {"f5", KBD_f5}, {"f6", KBD_f6}, {"f7", KBD_f7},
++	        {"f8", KBD_f8}, {"f9", KBD_f9}, {"f10", KBD_f10},
++	        {"f11", KBD_f11}, {"f12", KBD_f12}, {"a", KBD_a}, {"b", KBD_b},
++	        {"c", KBD_c}, {"d", KBD_d}, {"e", KBD_e}, {"f", KBD_f},
++	        {"g", KBD_g}, {"h", KBD_h}, {"i", KBD_i}, {"j", KBD_j},
++	        {"k", KBD_k}, {"l", KBD_l}, {"m", KBD_m}, {"n", KBD_n},
++	        {"o", KBD_o}, {"p", KBD_p}, {"q", KBD_q}, {"r", KBD_r},
++	        {"s", KBD_s}, {"t", KBD_t}, {"u", KBD_u}, {"v", KBD_v},
++	        {"w", KBD_w}, {"x", KBD_x}, {"y", KBD_y}, {"z", KBD_z},
++	        {"1", KBD_1}, {"2", KBD_2}, {"3", KBD_3}, {"4", KBD_4},
++	        {"5", KBD_5}, {"6", KBD_6}, {"7", KBD_7}, {"8", KBD_8},
++	        {"9", KBD_9}, {"0", KBD_0}};
++	const auto it = names.find(n);
++	return (it != names.end()) ? it->second : KBD_NONE;
++}
++
++static void pad_parse_keys(const char* spec)
++{
++	static const std::map<std::string, int> buttons = {
++	        {"x", SDL_CONTROLLER_BUTTON_X}, {"y", SDL_CONTROLLER_BUTTON_Y},
++	        {"lb", SDL_CONTROLLER_BUTTON_LEFTSHOULDER},
++	        {"rb", SDL_CONTROLLER_BUTTON_RIGHTSHOULDER},
++	        {"view", SDL_CONTROLLER_BUTTON_BACK},
++	        {"l3", SDL_CONTROLLER_BUTTON_LEFTSTICK},
++	        {"r3", SDL_CONTROLLER_BUTTON_RIGHTSTICK}};
++	static const std::map<std::string, int> extra = {
++	        {"a", SDL_CONTROLLER_BUTTON_A}, {"b", SDL_CONTROLLER_BUTTON_B},
++	        {"start", SDL_CONTROLLER_BUTTON_START}};
++	std::string all = spec;
++	size_t start = 0;
++	while (start < all.size()) {
++		const size_t end = std::min(all.find(',', start), all.size());
++		const std::string item = all.substr(start, end - start);
++		const size_t eq = item.find('=');
++		if (eq != std::string::npos) {
++			std::string name = item.substr(0, eq);
++			const bool second = name.rfind("view+", 0) == 0;
++			if (second) {
++				name = name.substr(5);
++			}
++			auto b = buttons.find(name);
++			int button = -1;
++			if (b != buttons.end()) {
++				button = b->second;
++			} else if (second && extra.count(name)) {
++				button = extra.at(name);
++			}
++			const auto k = pad_key_by_name(item.substr(eq + 1));
++			if (button >= 0 && k != KBD_NONE) {
++				(second ? padl.layer : padl.keys)[button] = k;
++			}
++		}
++		start = end + 1;
++	}
++}
++
++// Move the pointer by (dx, dy) content pixels, shared with the touch layer.
++static void pointer_move(const float dx, const float dy)
++{
++	int w = 0, h = 0;
++	SDL_GetWindowSize(sdl.window, &w, &h);
++	if (rotated()) {
++		std::swap(w, h);
++	}
++	touch.ptr_x = std::clamp(touch.ptr_x + dx, 0.0f, static_cast<float>(w - 1));
++	touch.ptr_y = std::clamp(touch.ptr_y + dy, 0.0f, static_cast<float>(h - 1));
++	MOUSE_EventMoved(dx, dy, static_cast<int32_t>(touch.ptr_x),
++	                 static_cast<int32_t>(touch.ptr_y));
++}
++
++static float pad_axis(SDL_GameControllerAxis a)
++{
++	const float v = SDL_GameControllerGetAxis(padl.pad, a) / 32767.0f;
++	constexpr float dead = 0.18f;
++	if (std::abs(v) < dead) {
++		return 0.0f;
++	}
++	// Square curve after the dead zone: fine control near the centre.
++	const float t = (std::abs(v) - dead) / (1.0f - dead);
++	return (v < 0 ? -1.0f : 1.0f) * t * t;
++}
++
++static void pad_open()
++{
++	if (padl.pad) {
++		return;
++	}
++	for (int i = 0; i < SDL_NumJoysticks(); ++i) {
++		if (SDL_IsGameController(i)) {
++			padl.pad = SDL_GameControllerOpen(i);
++			if (padl.pad) {
++				LOG_MSG("PAD: Using '%s'", SDL_GameControllerName(padl.pad));
++				return;
++			}
++		}
++	}
++}
++
++static void pad_tick()
++{
++	if (!padl.pad) {
++		return;
++	}
++	const uint64_t now = SDL_GetTicks64();
++	const float dt = padl.last_ns ? static_cast<float>(now - padl.last_ns) / 1000.0f : 0.0f;
++	padl.last_ns = now;
++	if (dt <= 0.0f || dt > 0.1f) {
++		return;
++	}
++	float factor = 1.0f;
++	if (SDL_GameControllerGetAxis(padl.pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 16000) {
++		factor *= 0.33f;
++	}
++	if (SDL_GameControllerGetAxis(padl.pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 16000) {
++		factor *= 2.5f;
++	}
++	const float lx = pad_axis(SDL_CONTROLLER_AXIS_LEFTX);
++	const float ly = pad_axis(SDL_CONTROLLER_AXIS_LEFTY);
++	const float rx = pad_axis(SDL_CONTROLLER_AXIS_RIGHTX);
++	const float ry = pad_axis(SDL_CONTROLLER_AXIS_RIGHTY);
++	// Scrolling: right button held while the right stick is out.
++	const bool scrolling = (rx != 0.0f) || (ry != 0.0f);
++	if (scrolling && !padl.scroll_right && !padl.b_right) {
++		padl.scroll_right = true;
++		MOUSE_EventButton(MouseButtonId::Right, true);
++	} else if (!scrolling && padl.scroll_right) {
++		padl.scroll_right = false;
++		MOUSE_EventButton(MouseButtonId::Right, false);
++	}
++	padl.acc_x += (lx + (scrolling ? rx * 0.6f : 0.0f)) * padl.speed * factor * dt;
++	padl.acc_y += (ly + (scrolling ? ry * 0.6f : 0.0f)) * padl.speed * factor * dt;
++	// d-pad repeat
++	if ((padl.dpad_dx || padl.dpad_dy) && (now >= padl.dpad_next)) {
++		padl.dpad_next = now + 40;
++		padl.acc_x += static_cast<float>(padl.dpad_dx) * 2.0f * factor;
++		padl.acc_y += static_cast<float>(padl.dpad_dy) * 2.0f * factor;
++	}
++	const float mx = std::trunc(padl.acc_x);
++	const float my = std::trunc(padl.acc_y);
++	if (mx != 0.0f || my != 0.0f) {
++		padl.acc_x -= mx;
++		padl.acc_y -= my;
++		pointer_move(mx, my);
++	}
++}
++
++static void pad_button(const SDL_ControllerButtonEvent& e)
++{
++	const bool down = (e.state == SDL_PRESSED);
++	// View: hold for the second layer, tap alone for its own key.
++	if (e.button == SDL_CONTROLLER_BUTTON_BACK) {
++		if (down) {
++			padl.view_held = true;
++			padl.view_used = false;
++		} else {
++			padl.view_held = false;
++			const auto k = padl.keys.find(SDL_CONTROLLER_BUTTON_BACK);
++			if (!padl.view_used && k != padl.keys.end()) {
++				KEYBOARD_AddKey(k->second, true);
++				KEYBOARD_AddKey(k->second, false);
++			}
++		}
++		return;
++	}
++	// A key sent on press is released with the same key, whatever the
++	// layer is by then.
++	if (!down) {
++		const auto p = padl.pressed.find(e.button);
++		if (p != padl.pressed.end()) {
++			KEYBOARD_AddKey(p->second, false);
++			padl.pressed.erase(p);
++			return;
++		}
++	}
++	if (down && padl.view_held) {
++		const auto k = padl.layer.find(e.button);
++		if (k != padl.layer.end()) {
++			padl.view_used = true;
++			padl.pressed[e.button] = k->second;
++			KEYBOARD_AddKey(k->second, true);
++			return;
++		}
++	}
++	switch (e.button) {
++	case SDL_CONTROLLER_BUTTON_A:
++		MOUSE_EventButton(MouseButtonId::Left, down);
++		break;
++	case SDL_CONTROLLER_BUTTON_B:
++		padl.b_right = down;
++		if (!padl.scroll_right) {
++			MOUSE_EventButton(MouseButtonId::Right, down);
++		}
++		break;
++	case SDL_CONTROLLER_BUTTON_START: KEYBOARD_AddKey(KBD_esc, down); break;
++	case SDL_CONTROLLER_BUTTON_DPAD_UP:
++	case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
++	case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
++	case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: {
++		const int dx = (e.button == SDL_CONTROLLER_BUTTON_DPAD_LEFT) ? -1 :
++		               (e.button == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) ? 1 : 0;
++		const int dy = (e.button == SDL_CONTROLLER_BUTTON_DPAD_UP) ? -1 :
++		               (e.button == SDL_CONTROLLER_BUTTON_DPAD_DOWN) ? 1 : 0;
++		if (down) {
++			padl.dpad_dx = dx ? dx : padl.dpad_dx;
++			padl.dpad_dy = dy ? dy : padl.dpad_dy;
++			pointer_move(static_cast<float>(dx) * 2, static_cast<float>(dy) * 2);
++			padl.dpad_next = SDL_GetTicks64() + 300;
++		} else {
++			if (dx) padl.dpad_dx = 0;
++			if (dy) padl.dpad_dy = 0;
++		}
++		break;
++	}
++	default: {
++		const auto k = padl.keys.find(e.button);
++		if (down && k != padl.keys.end()) {
++			padl.pressed[e.button] = k->second;
++			KEYBOARD_AddKey(k->second, true);
++		}
++		break;
++	}
++	}
++}
++
+ bool GFX_Events()
+ {
+ #if defined(MACOSX)
+@@ -3838,6 +4318,12 @@ bool GFX_Events()
+ 		MAPPER_UpdateJoysticks();
+ 	}
+ #endif
++	if (touch.enabled) {
++		touch_tick();
++	}
++	if (padl.enabled) {
++		pad_tick();
++	}
+ 	while (SDL_PollEvent(&event)) {
+ #if C_DEBUG
+ 		if (is_debugger_event(event)) {
+@@ -4142,10 +4628,43 @@ bool GFX_Events()
+ 			}
+ 			break; // end of SDL_WINDOWEVENT
+ 
+-		case SDL_MOUSEMOTION: handle_mouse_motion(&event.motion); break;
++		case SDL_CONTROLLERDEVICEADDED:
++			if (padl.enabled) {
++				pad_open();
++			}
++			break;
++		case SDL_CONTROLLERDEVICEREMOVED:
++			if (padl.enabled && padl.pad &&
++			    !SDL_GameControllerGetAttached(padl.pad)) {
++				SDL_GameControllerClose(padl.pad);
++				padl.pad = nullptr;
++			}
++			break;
++		case SDL_CONTROLLERBUTTONDOWN:
++		case SDL_CONTROLLERBUTTONUP:
++			if (padl.enabled && padl.pad) {
++				pad_button(event.cbutton);
++			}
++			break;
++		case SDL_FINGERDOWN:
++		case SDL_FINGERMOTION:
++		case SDL_FINGERUP:
++			if (touch.enabled) {
++				touch_handle(event.tfinger);
++			}
++			break;
++		case SDL_MOUSEMOTION:
++			if (!(touch.enabled && (event.motion.which == SDL_TOUCH_MOUSEID))) {
++				handle_mouse_motion(&event.motion);
++			}
++			break;
+ 		case SDL_MOUSEWHEEL: handle_mouse_wheel(&event.wheel); break;
+ 		case SDL_MOUSEBUTTONDOWN:
+-		case SDL_MOUSEBUTTONUP: handle_mouse_button(&event.button); break;
++		case SDL_MOUSEBUTTONUP:
++			if (!(touch.enabled && (event.button.which == SDL_TOUCH_MOUSEID))) {
++				handle_mouse_button(&event.button);
++			}
++			break;
+ 
+ 		case SDL_QUIT: GFX_RequestExit(true); break;
+ #ifdef WIN32
+@@ -4792,8 +5311,53 @@ static void set_wm_class()
+ #endif
+ }
+ 
++#if defined(__linux__) && defined(__aarch64__)
++// Sampling profiler for the Jolla port (no perf/gdb on the phone):
++// DOSBOX_PROFILE=<file> records pc, lr and thread id 1000 times per second
++// of CPU time (or wall clock with DOSBOX_PROFILE_WALL), written raw
++// (pc, lr, tid, x8: 4 x 64 bit per sample).
++#include <csignal>
++#include <fcntl.h>
++#include <sys/syscall.h>
++#include <sys/time.h>
++#include <ucontext.h>
++#include <unistd.h>
++static int prof_fd = -1;
++static void prof_handler(int, siginfo_t *, void *ctx)
++{
++	const auto uc = static_cast<ucontext_t *>(ctx);
++	// x8 holds the syscall number while a thread waits in the kernel.
++	uint64_t rec[4] = {uc->uc_mcontext.pc, uc->uc_mcontext.regs[30],
++	                   static_cast<uint64_t>(syscall(SYS_gettid)),
++	                   uc->uc_mcontext.regs[8]};
++	[[maybe_unused]] auto n = write(prof_fd, rec, sizeof(rec));
++}
++static void prof_start()
++{
++	const char *path = getenv("DOSBOX_PROFILE");
++	if (!path) {
++		return;
++	}
++	prof_fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
++	if (prof_fd < 0) {
++		return;
++	}
++	struct sigaction sa = {};
++	sa.sa_sigaction     = prof_handler;
++	sa.sa_flags         = SA_SIGINFO | SA_RESTART;
++	// DOSBOX_PROFILE_WALL: sample by wall clock, so waiting shows too.
++	const bool wall = getenv("DOSBOX_PROFILE_WALL") != nullptr;
++	sigaction(wall ? SIGALRM : SIGPROF, &sa, nullptr);
++	struct itimerval it = {{0, 1000}, {0, 1000}};
++	setitimer(wall ? ITIMER_REAL : ITIMER_PROF, &it, nullptr);
++}
++#else
++static void prof_start() {}
++#endif
++
+ int sdl_main(int argc, char* argv[])
+ {
++	prof_start();
+ 	// Ensure we perform SDL cleanup and restore console settings
+ 	atexit(QuitSDL);
+ 
+@@ -5009,10 +5573,47 @@ int sdl_main(int argc, char* argv[])
+ 			return err;
+ 		}
+ 
++		// Touch gestures replace SDL's touch-to-mouse mapping.
++		touch.enabled = getenv("DOSBOX_TOUCH_GESTURES") != nullptr;
++		if (const char* r = getenv("DOSBOX_ROTATE")) {
++			rotate_deg = atoi(r);
++		}
++		padl.enabled = getenv("DOSBOX_PAD") != nullptr;
++		if (const char* sp = getenv("DOSBOX_PAD_SPEED")) {
++			padl.speed = static_cast<float>(atof(sp));
++		}
++		// Settlers 2 defaults (the game's own key list, F8): X build help
++		// (space), Y map (L), LB names (C), RB status (S), L3 zoom (Z),
++		// R3 messages (N), View tapped = key list (F8); with View held:
++		// X speed-up (V), Y main menu (M), LB headquarters (H), RB info
++		// (I), Start options (F12), A save (F2), B load (F1), R3 pause (P; View is on the
++		// left thumb, so the second layer lives on the right side).
++		// Override
++		// with DOSBOX_PAD_KEYS.
++		pad_parse_keys("x=space,y=l,lb=c,rb=s,l3=z,r3=n,view=f8,"
++		               "view+x=v,view+y=m,view+lb=h,view+rb=i,"
++		               "view+start=f12,view+a=f2,view+b=f1,view+r3=p");
++		if (const char* k = getenv("DOSBOX_PAD_KEYS")) {
++			pad_parse_keys(k);
++		}
++		if (const char* f = getenv("DOSBOX_TOUCH_SCALE")) {
++			touch.scale = static_cast<float>(atof(f));
++		}
++		if (const char* f = getenv("DOSBOX_TOUCH_SCROLL_SCALE")) {
++			touch.scroll_scale = static_cast<float>(atof(f));
++		}
++		if (touch.enabled) {
++			SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
++		}
++
+ 		// Timer is needed for title bar animations
+ 		if (SDL_Init(SDL_INIT_AUDIO | SDL_INIT_VIDEO | SDL_INIT_TIMER) < 0) {
+ 			E_Exit("SDL: Can't init SDL %s", SDL_GetError());
+ 		}
++		if (padl.enabled) {
++			SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);
++			pad_open();
++		}
+ 		sdl.start_event_id = SDL_RegisterEvents(enum_val(SDL_DosBoxEvents::NumEvents));
+ 		if (sdl.start_event_id == UINT32_MAX) {
+ 			E_Exit("SDL: Failed to alocate event IDs");

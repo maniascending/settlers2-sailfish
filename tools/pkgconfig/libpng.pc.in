@@ -1,0 +1,7 @@
+prefix=@SYS@
+Name: libpng
+Description: libpng16 vom Jolla
+Version: 1.6.58
+Requires: zlib
+Cflags: -I${prefix}/include
+Libs: -L${prefix}/lib -lpng16

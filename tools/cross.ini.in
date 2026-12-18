@@ -1,0 +1,15 @@
+[binaries]
+c = '@TOOLS@/zig/cc'
+cpp = '@TOOLS@/zig/c++'
+ar = '@TOOLS@/zig/ar'
+ranlib = '@TOOLS@/zig/ranlib'
+pkg-config = 'pkg-config'
+
+[properties]
+pkg_config_libdir = ['@SYS@/pkgconfig']
+
+[host_machine]
+system = 'linux'
+cpu_family = 'aarch64'
+cpu = 'aarch64'
+endian = 'little'

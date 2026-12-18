@@ -1,0 +1,37 @@
+--- a/src/gui/sdlmain.cpp
++++ b/src/gui/sdlmain.cpp
+@@ -5945,9 +5945,34 @@
+ 	fclose(f);
+ }
+ 
++// Jolla port: DOSBOX_CPUS=a-b keeps the program on those cores. The phone has
++// four small A55 (0-3) and four big A78 (4-7); audio and timer threads on the
++// small ones can cause audio dropouts. Call it before
++// any thread starts: new threads inherit the mask.
++#include <sched.h>
++static void jolla_set_cpus()
++{
++	const char* spec = getenv("DOSBOX_CPUS");
++	int first = 0;
++	int last  = 0;
++	if (!spec || sscanf(spec, "%d-%d", &first, &last) != 2 || first < 0 ||
++	    last < first || last >= CPU_SETSIZE) {
++		return;
++	}
++	cpu_set_t set;
++	CPU_ZERO(&set);
++	for (int c = first; c <= last; ++c) {
++		CPU_SET(c, &set);
++	}
++	if (sched_setaffinity(0, sizeof(set), &set) != 0) {
++		fprintf(stderr, "DOSBOX_CPUS=%s: %s\n", spec, strerror(errno));
++	}
++}
++
+ int sdl_main(int argc, char* argv[])
+ {
+ 	jolla_load_env();
++	jolla_set_cpus();
+ 	prof_start();
+ 	// Ensure we perform SDL cleanup and restore console settings
+ 	atexit(QuitSDL);

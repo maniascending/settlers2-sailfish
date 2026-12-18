@@ -1,0 +1,16 @@
+/build/
+/dist/
+/downloads/
+.DS_Store
+._*
+*.so*
+*.log
+*.gog
+*.ins
+*.exe
+*.EXE
+*.sav
+*.SAV
+S2/
+SAVE/
+.env

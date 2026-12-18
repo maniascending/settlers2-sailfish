@@ -1,0 +1,3 @@
+#!/bin/sh
+# C-Compiler fürs Jolla (aarch64, glibc). Ziel-glibc = die des Telefons (2.41); libSDL2 vom Telefon braucht Symbole aus 2.38.
+exec zig cc -target aarch64-linux-gnu.2.41 "$@"

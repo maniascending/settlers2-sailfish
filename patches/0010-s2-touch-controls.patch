@@ -1,0 +1,404 @@
+diff --git a/src/gui/sdlmain.cpp b/src/gui/sdlmain.cpp
+index a5fc463..d9b9cea 100644
+--- a/src/gui/sdlmain.cpp
++++ b/src/gui/sdlmain.cpp
+@@ -21,6 +21,8 @@
+ 
+ #include "dosbox.h"
+ 
++#include "mem.h"
++#include <algorithm>
+ #include <array>
+ #include <cassert>
+ #include <cerrno>
+@@ -714,6 +716,7 @@ static DosBox::Rect calc_draw_rect_in_pixels(const DosBox::Rect& canvas_size_px)
+ // height swapped) and the texture is rotated into the portrait window when
+ // presenting. 90 = clockwise (phone held with its top to the left).
+ static int rotate_deg = 0;
++static void overlay_reset();
+ static bool rotated() { return (rotate_deg == 90) || (rotate_deg == 270); }
+ 
+ // Returns the actual output size in pixels.
+@@ -1382,6 +1385,7 @@ static SDL_Window* SetWindowMode(const RenderingBackend rendering_backend,
+ 
+ 		if (rendering_backend == RenderingBackend::Texture) {
+ 			if (sdl.renderer) {
++				overlay_reset();
+ 				SDL_DestroyRenderer(sdl.renderer);
+ 				sdl.renderer = nullptr;
+ 			}
+@@ -1791,7 +1795,11 @@ uint8_t GFX_SetSize(const int render_width_px, const int render_height_px,
+ 		// then red and blue come out swapped. SDL converts if needed.
+ 		SDL_RendererInfo rinfo;
+ 		SDL_GetRendererInfo(sdl.renderer, &rinfo);
+-		const auto texture_format = SDL_PIXELFORMAT_ARGB8888;
++		// SW_RenderCopyEx interprets the unused high byte as alpha when
++		// rotating paletted DOS output. Keep the hardware format on GLES.
++		const auto texture_format = (rotated() && (rinfo.flags & SDL_RENDERER_SOFTWARE))
++		                                  ? SDL_PIXELFORMAT_RGB888
++		                                  : SDL_PIXELFORMAT_ARGB8888;
+ 
+ 		sdl.texture.texture = SDL_CreateTexture(sdl.renderer,
+ 		                                        texture_format,
+@@ -1800,6 +1808,7 @@ uint8_t GFX_SetSize(const int render_width_px, const int render_height_px,
+ 		                                        render_height_px);
+ 
+ 		if (!sdl.texture.texture) {
++			overlay_reset();
+ 			SDL_DestroyRenderer(sdl.renderer);
+ 			sdl.renderer = nullptr;
+ 			E_Exit("SDL: Failed to create texture");
+@@ -2869,6 +2878,7 @@ static void GUI_ShutDown(Section *)
+ 	clean_up_sdl_resources();
+ 
+ 	if (sdl.renderer) {
++		overlay_reset();
+ 		SDL_DestroyRenderer(sdl.renderer);
+ 		sdl.renderer = nullptr;
+ 	}
+@@ -4524,7 +4534,7 @@ static PadLayer padl = {};
+ // Without a pad the bars carry touch buttons instead (left-touch.bmp,
+ // right-touch.bmp, and -pressed variants for pressed buttons; see
+ // TouchButtons).
+-static SDL_Texture* overlay_tex[8] = {};
++static SDL_Texture* overlay_tex[10] = {};
+ static bool overlay_tried = false;
+ 
+ // Touch buttons in the side bars (Jolla port), DOSBOX_TOUCH_BUTTONS=
+@@ -4569,11 +4579,186 @@ static void tstick_release()
+ 	tstick.state = TouchStick::State::Idle;
+ }
+ 
++// S2 GOLD 1.51: observe the emulated DOS machine, never write game memory.
++// The main menu has the same resolution as some games. Check the version,
++// live window, map and viewport types (including the packed pointers) on
++// every sample. Re-read the chain after loading, never cache a host pointer.
++struct S2State {
++	uint32_t view = 0;
++	bool building = false, status = false, names = false, paused = false, fast = false;
++
++	bool active(const KBD_KEYS key) const
++	{
++		switch (key) {
++		case KBD_space: return building;
++		case KBD_s: return status;
++		case KBD_c: return names;
++		case KBD_p: return paused;
++		case KBD_v: return fast;
++		default: return false;
++		}
++	}
++};
++
++static bool s2_touch_enabled = false;
++
++static S2State s2_state()
++{
++	if (!s2_touch_enabled || !MemBase) return {};
++	const size_t size = size_t(MEM_TotalPages()) * MemPageSize;
++	constexpr char version[] = "Die Siedler II Gold Edition V1.51.";
++	if (size < 0x3998c4 ||
++	    memcmp(MemBase + 0x2f3617, version, sizeof(version) - 1) != 0)
++		return {};
++
++	const auto valid = [size](uint32_t addr, size_t length) {
++		return addr >= 0x400000 && addr <= size - length;
++	};
++	const auto read32 = [](uint32_t addr) {
++		const auto* b = MemBase + addr;
++		return uint32_t(b[0]) | (uint32_t(b[1]) << 8) |
++		       (uint32_t(b[2]) << 16) | (uint32_t(b[3]) << 24);
++	};
++	const auto root = read32(0x3998c0);
++	if (!valid(root, 0x37) || read32(root) != 0x2f8010) return {};
++	const auto map = read32(root + 0x33);
++	if (!valid(map, 0x23) || read32(map) != 0x33796c) return {};
++	const auto view = read32(map + 0x1f);
++	if (!valid(view, 0xa4) || read32(view + 0x50) != 0x30ca4c ||
++	    read32(view + 0x89) != 0x30ca48 || read32(view + 0x98) != 0x30ca64 ||
++	    read32(view + 0xa0) != read32(root + 8)) return {};
++
++	const auto pause = MemBase[0x384282];
++	const auto speed = MemBase[0x37a928];
++	if (pause > 1 || (speed != 1 && speed != 2)) return {};
++	return {view, bool(MemBase[view + 0x86] & 1), bool(MemBase[view + 0x87] & 8),
++	        bool(MemBase[view + 0x87] & 4), pause == 1, speed == 2};
++}
++
++// A short tap toggles. If already on, wait for the finger to lift so a
++// hold never hides the plots. Only undo a temporary change confirmed by
++// this same view. A pulse avoids DOS key repeat during long holds.
++struct S2BuildHelp {
++	static constexpr uint64_t hold_ms = 350;
++	uint64_t started = 0;
++	S2State initial = {};
++	bool down = false;
++	bool restoring = false;
++
++	void pulse()
++	{
++		KEYBOARD_AddKey(KBD_space, true);
++		KEYBOARD_AddKey(KBD_space, false);
++	}
++
++	void begin()
++	{
++		restoring = false;
++		started = SDL_GetTicks64();
++		initial = s2_state();
++		down = true;
++		if (!initial.building) pulse();
++	}
++
++	void tick()
++	{
++		if (!restoring) return;
++		const auto now = s2_state();
++		if (now.view != initial.view || SDL_GetTicks64() - started > 600) {
++			restoring = false;
++		} else if (now.building) {
++			restoring = false;
++			pulse();
++		}
++	}
++
++	void end(bool cancel)
++	{
++		if (!down) return;
++		down = false;
++		const bool temporary = cancel || SDL_GetTicks64() - started >= hold_ms;
++		if (!initial.view) return;
++		if (!initial.building && temporary) {
++			// A slow game may still be processing the first press.
++			restoring = true;
++			started = SDL_GetTicks64();
++			tick();
++		} else if (initial.building && !temporary) {
++			const auto now = s2_state();
++			if (now.view == initial.view && now.building) pulse();
++		}
++	}
++};
++static S2BuildHelp s2_help = {};
++
++static void release_touch_buttons()
++{
++	tstick_release();
++	tstick.down = false;
++	s2_help.end(true);
++	for (const auto& entry : tbuttons.held) {
++		const auto key = entry.second;
++		if (key != KBD_NONE && !(s2_touch_enabled && key == KBD_space))
++			KEYBOARD_AddKey(key, false);
++	}
++	tbuttons.held.clear();
++	tbuttons.where.clear();
++}
++
+ static bool touch_buttons_active()
+ {
+ 	return !padl.pad && (!tbuttons.keys[0].empty() || !tbuttons.keys[1].empty());
+ }
+ 
++// Use one alpha mask for both shades of the stick. copy_landscape applies
++// the same 90/270 degree transform to the knob as to the underlying disc.
++static SDL_Texture* knob_tex = nullptr;
++
++static void overlay_reset()
++{
++	// SDL_DestroyRenderer owns and frees the textures.
++	for (auto& t : overlay_tex) t = nullptr;
++	knob_tex = nullptr;
++	overlay_tried = false;
++}
++
++static void draw_knob(const SDL_Rect& bar, const int side, const int row, const int end, const int n)
++{
++	if (!knob_tex) {
++		constexpr int width = 128;
++		auto* surface = SDL_CreateRGBSurfaceWithFormat(0, width, width, 32, SDL_PIXELFORMAT_RGBA32);
++		if (!surface) return;
++		for (int y = 0; y < width; ++y) {
++			auto* p = static_cast<uint8_t*>(surface->pixels) + y * surface->pitch;
++			for (int x = 0; x < width; ++x) {
++				const auto d = std::hypot(x - 63.5f, y - 63.5f);
++				p[0] = p[1] = p[2] = 255;
++				p[3] = static_cast<uint8_t>(255 * std::clamp(64.0f - d, 0.0f, 1.0f));
++				p += 4;
++			}
++		}
++		knob_tex = SDL_CreateTextureFromSurface(sdl.renderer, surface);
++		SDL_FreeSurface(surface);
++		if (!knob_tex) return;
++		SDL_SetTextureBlendMode(knob_tex, SDL_BLENDMODE_BLEND);
++		SDL_SetTextureScaleMode(knob_tex, SDL_ScaleModeLinear);
++	}
++	// The generator leaves space for the notch and rounded corners.
++	const float unit = bar.w / 512.0f;
++	const float cx = bar.x + (side ? 231 : 301) * unit;
++	const float cy = bar.y + (row + end) * bar.h / (2.0f * n);
++	const float radius = 0.45f * std::min((side ? 402 : 362) * unit,
++	                                     float((end - row) * bar.h) / n);
++	const auto size = std::max(1, int(std::lround(0.76f * radius)));
++	const float dx = tstick.down ? tstick.x - tstick.ox : 0;
++	const float dy = tstick.down ? tstick.y - tstick.oy : 0;
++	const float scale = 0.60f * radius / std::max(tstick.radius, std::hypot(dx, dy));
++	const uint8_t shade = tstick.down ? 194 : 87;
++	SDL_SetTextureColorMod(knob_tex, shade, shade, shade);
++	copy_landscape(knob_tex, {int(std::lround(cx + dx * scale)) - size / 2,
++	                          int(std::lround(cy + dy * scale)) - size / 2, size, size});
++}
++
+ static void overlay_load()
+ {
+ 	const char* dir = getenv("DOSBOX_PAD_OVERLAY");
+@@ -4581,10 +4766,11 @@ static void overlay_load()
+ 		return;
+ 	}
+ 	overlay_tried = true;
+-	const char* names[8] = {"left-base", "right-base", "left-view",
++	const char* names[10] = {"left-base", "right-base", "left-view",
+ 	                        "right-view", "left-touch", "right-touch",
+-	                        "left-touch-pressed", "right-touch-pressed"};
+-	for (int i = 0; i < 8; ++i) {
++	                        "left-touch-pressed", "right-touch-pressed",
++	                        "left-touch-active", "right-touch-active"};
++	for (int i = 0; i < (s2_touch_enabled ? 10 : 8); ++i) {
+ 		const std::string path = std::string(dir) + "/" + names[i] + ".bmp";
+ 		if (SDL_Surface* s = SDL_LoadBMP(path.c_str())) {
+ 			overlay_tex[i] = SDL_CreateTextureFromSurface(sdl.renderer, s);
+@@ -4638,36 +4824,44 @@ static void pad_overlay_draw(const SDL_Rect& r)
+ 	if (!touch_buttons_active()) {
+ 		return;
+ 	}
++	const auto game = s2_state();
+ 	for (int side = 0; side < 2; ++side) {
+ 		SDL_Texture* t = overlay_tex[4 + side];
+ 		SDL_Rect dst = {};
+-		if (t && side_bar_rect(r, side, t, dst)) {
+-			copy_landscape(t, dst);
+-		}
+-	}
+-	// A pressed button: its row from the pressed image, same shape.
+-	for (const auto& [id, sr] : tbuttons.where) {
+-		const auto [side, row] = sr;
+-		SDL_Texture* t = overlay_tex[6 + side];
+-		SDL_Rect dst = {};
+-		const auto n = static_cast<int>(tbuttons.keys[side].size());
+-		if (!t || !n || !side_bar_rect(r, side, overlay_tex[4 + side], dst)) {
+-			continue;
+-		}
+-		// The stick's rows light up together.
++		if (!t || !side_bar_rect(r, side, t, dst)) continue;
++		copy_landscape(t, dst);
+ 		const auto& keys = tbuttons.keys[side];
+-		int first = row, last = row;
+-		while (keys[row] == KBD_NONE && first > 0 && keys[first - 1] == KBD_NONE) {
+-			--first;
+-		}
+-		while (keys[row] == KBD_NONE && last < n - 1 && keys[last + 1] == KBD_NONE) {
+-			++last;
++		const int n = static_cast<int>(keys.size());
++		for (int row = 0; row < n; ++row) {
++			const auto key = keys[row];
++			if (key == KBD_NONE && s2_touch_enabled) {
++				int end = row + 1;
++				while (end < n && keys[end] == KBD_NONE) ++end;
++				draw_knob(dst, side, row, end, n);
++				row = end - 1;
++				continue;
++			}
++			const bool pressed = std::any_of(tbuttons.where.begin(), tbuttons.where.end(),
++			        [side, row](const auto& entry) {
++				        return entry.second.first == side && entry.second.second == row;
++			        });
++			const bool active = game.active(key);
++			if (!pressed && !active) continue;
++			// A confirmed pause always shows Play, even under the finger.
++			const bool lit = active && (!pressed || key == KBD_p || key == KBD_space);
++			auto* layer = overlay_tex[(lit ? 8 : 6) + side];
++			if (!layer) continue;
++			int first = row, end = row + 1;
++			if (key == KBD_NONE) {
++				while (first && keys[first - 1] == key) --first;
++				while (end < n && keys[end] == key) ++end;
++			}
++			int tw = 0, th = 0;
++			SDL_QueryTexture(layer, nullptr, nullptr, &tw, &th);
++			const SDL_Rect src = {0, first * th / n, tw, end * th / n - first * th / n};
++			copy_landscape(layer, {dst.x, dst.y + first * dst.h / n, dst.w,
++			                       end * dst.h / n - first * dst.h / n}, &src);
+ 		}
+-		const int rows = last - first + 1;
+-		int tw = 0, th = 0;
+-		SDL_QueryTexture(t, nullptr, nullptr, &tw, &th);
+-		const SDL_Rect src = {0, first * th / n, tw, rows * th / n};
+-		copy_landscape(t, {dst.x, dst.y + first * dst.h / n, dst.w, rows * dst.h / n}, &src);
+ 	}
+ }
+ 
+@@ -4689,6 +4883,8 @@ static bool touch_buttons_handle(const SDL_TouchFingerEvent& e)
+ 			if (stick) {
+ 				tstick_release();
+ 				tstick.down = false;
++			} else if (s2_touch_enabled && k->second == KBD_space) {
++				s2_help.end(false);
+ 			} else if (k->second != KBD_NONE) {
+ 				KEYBOARD_AddKey(k->second, false);
+ 			}
+@@ -4714,7 +4910,14 @@ static bool touch_buttons_handle(const SDL_TouchFingerEvent& e)
+ 		}
+ 		const int row = std::clamp(static_cast<int>((y - dst.y) * n / dst.h), 0, n - 1);
+ 		const KBD_KEYS key = tbuttons.keys[side][row];
+-		if (key != KBD_NONE) {
++		if (s2_touch_enabled && key == KBD_space) {
++			if (s2_help.down) {
++				// Consume a second finger without releasing the first one.
++				tbuttons.held[e.fingerId] = KBD_NONE;
++				return true;
++			}
++			s2_help.begin();
++		} else if (key != KBD_NONE) {
+ 			KEYBOARD_AddKey(key, true);
+ 		} else if (!tstick.down) {
+ 			// A second thumb on the stick is held but does nothing.
+@@ -5052,13 +5255,7 @@ static void release_jolla_inputs()
+ {
+ 	jolla_input_active = false;
+ 	pad_release_inputs();
+-	tstick_release();
+-	tstick.down = false;
+-	for (const auto& entry : tbuttons.held) {
+-		if (entry.second != KBD_NONE) KEYBOARD_AddKey(entry.second, false);
+-	}
+-	tbuttons.held.clear();
+-	tbuttons.where.clear();
++	release_touch_buttons();
+ 	if (direct.release_at) MOUSE_EventButton(direct.release_button, false);
+ 	if (direct.scrolling || touch.right) MOUSE_EventButton(MouseButtonId::Right, false);
+ 	if (touch_release_at) MOUSE_EventButton(MouseButtonId::Left, false);
+@@ -5080,6 +5277,7 @@ static void pad_refresh()
+ 		padl.pad = nullptr;
+ 	}
+ 	pad_open();
++	if (padl.pad && !tbuttons.held.empty()) release_touch_buttons();
+ }
+ 
+ bool GFX_Events()
+@@ -5108,6 +5306,7 @@ bool GFX_Events()
+ 	}
+ #endif
+ 	if (touch.enabled) {
++		s2_help.tick();
+ 		tstick_tick();
+ 		touch_tick();
+ 	}
+@@ -6444,6 +6643,8 @@ int sdl_main(int argc, char* argv[])
+ 		if (const char* f = getenv("DOSBOX_TOUCH_FINE_SCALE")) {
+ 			direct.fine_scale = static_cast<float>(atof(f));
+ 		}
++		const char* s2 = getenv("DOSBOX_TOUCH_S2");
++		s2_touch_enabled = s2 && !strcmp(s2, "1");
+ 		if (const char* b = getenv("DOSBOX_TOUCH_BUTTONS")) {
+ 			// "left keys|right keys", comma-separated key names; "pad"
+ 			// is a row of the scroll stick

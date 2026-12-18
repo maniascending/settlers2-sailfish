@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Settlers II
+Name[de]=Siedler II
+Icon=@HOME@/settlers2/port/settlers2-sailfish.png
+Exec=@HOME@/settlers2/port/dosbox-touch -conf @HOME@/settlers2/port/s2.conf
+
+[X-Sailjail]
+Sandboxing=Disabled

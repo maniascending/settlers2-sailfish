@@ -1,0 +1,383 @@
+diff --git a/src/gui/sdlmain.cpp b/src/gui/sdlmain.cpp
+index 1c03fbe..1a1e035 100644
+--- a/src/gui/sdlmain.cpp
++++ b/src/gui/sdlmain.cpp
+@@ -3943,7 +3943,11 @@ static void touch_move_by(const float x, const float y, const float factor)
+ // 5 s and every jump.
+ #include <deque>
+ void CAPTURE_RequestRawScreenshot();  // capture.cpp, Jolla port
++enum class DragEdge { None, Press, Release };
+ struct DirectJump {
++	DragEdge drag_edge = DragEdge::None;
++	bool needs_path = false;
++	float game_w = 0, game_h = 0;
+ 	std::deque<std::pair<float, float>> moves = {};  // mickeys each
+ 	int after = 0;  // 0 nothing, 1 left click, 2 right click
+ 	float tx = 0, ty = 0;  // target in game pixels (for the trace)
+@@ -4073,6 +4077,17 @@ static void direct_jump_px(const float px, const float py, const int after)
+ 	j.after = after;
+ 	j.tx = std::clamp((px - r.x) * gw / r.w, 0.0f, gw - 1);
+ 	j.ty = std::clamp((py - r.y) * gh / r.h, 0.0f, gh - 1);
++	j.needs_path = true;
++	j.game_w = gw;
++	j.game_h = gh;
++	direct.jumps.push_back(j);
++}
++
++// The previous click can move the guest cursor into a new window.
++static void direct_prepare_path(DirectJump& j)
++{
++	j.needs_path = false;
++	const float gw = j.game_w, gh = j.game_h;
+ 	// Into the corner (with some reserve), then to the target; DOSBox
+ 	// clamps a single movement to 2048, so longer ways go in parts.
+ 	auto add_way = [&](float mx, float my) {
+@@ -4101,11 +4116,8 @@ static void direct_jump_px(const float px, const float py, const int after)
+ 	direct.gy      = j.ty;
+ 	direct.known_w = gw;
+ 	direct.known_h = gh;
+-	direct_log("jump finger %.0f,%.0f rect %d,%d %dx%d game %.0fx%.0f "
+-	           "target %.1f,%.1f %s moves %zu after %d",
+-	           px, py, r.x, r.y, r.w, r.h, gw, gh, j.tx, j.ty,
+-	           from_known ? "delta" : "corner", j.moves.size(), after);
+-	direct.jumps.push_back(j);
++	direct_log("jump target %.1f,%.1f %s moves %zu after %d",
++	           j.tx, j.ty, from_known ? "delta" : "corner", j.moves.size(), j.after);
+ }
+ 
+ // Queue an action at the pointer as it is (after running jumps).
+@@ -4169,6 +4181,9 @@ static void direct_tick()
+ 		return;
+ 	}
+ 	auto& j = direct.jumps.front();
++	if (j.needs_path) {
++		direct_prepare_path(j);
++	}
+ 	if (direct.step_sent) {
+ 		const uint32_t reads = MOUSEDOS_GetReadCount() - direct.step_reads;
+ 		const uint32_t ms    = now - direct.step_at;
+@@ -4203,6 +4218,11 @@ static void direct_tick()
+ 	// Way done, now the action. With a trace, a raw screenshot shows where
+ 	// the pointer landed, taken before the click (a click may make the game
+ 	// move its pointer, e.g. into the action window).
++	if (j.drag_edge != DragEdge::None) {
++		direct.scrolling = j.drag_edge == DragEdge::Press;
++		direct.known = false;
++		MOUSE_EventButton(MouseButtonId::Right, direct.scrolling);
++	}
+ 	const int after = j.after;
+ 	if (direct.trace && j.after) {
+ 		direct.shot_at = now + 80;
+@@ -4220,6 +4240,49 @@ static void direct_tick()
+ 	}
+ }
+ 
++// Keep even a completed short swipe in order behind the positioning jump.
++static void direct_start_drag()
++{
++	const auto count = direct.jumps.size();
++	direct_jump_to(direct.down_nx, direct.down_ny, 0);
++	if (direct.jumps.size() > count) {
++		direct.jumps.back().drag_edge = DragEdge::Press;
++	}
++}
++
++static void direct_drag_to(const float x, const float y)
++{
++	if (direct.scrolling && !direct_busy()) {
++		touch_move_by(x, y, touch.scroll_scale);
++		return;
++	}
++	const float dx = (x - touch.last_x) * touch.scroll_scale;
++	const float dy = (y - touch.last_y) * touch.scroll_scale;
++	touch.last_x = x;
++	touch.last_y = y;
++	if (dx == 0 && dy == 0) return;
++
++	// Combine pending samples so a high SDL event rate cannot delay release.
++	if (direct.jumps.empty()) return;
++	auto& tail = direct.jumps.back();
++	if (tail.drag_edge == DragEdge::None && !tail.needs_path &&
++	    !tail.after && !tail.moves.empty()) {
++		tail.moves.back().first += dx;
++		tail.moves.back().second += dy;
++	} else {
++		DirectJump motion = {};
++		motion.moves.emplace_back(dx, dy);
++		direct.jumps.push_back(motion);
++	}
++}
++
++static void direct_end_drag()
++{
++	DirectJump release = {};
++	release.drag_edge = DragEdge::Release;
++	direct.jumps.push_back(release);
++}
++
+ static void direct_handle(const SDL_TouchFingerEvent& e, const float x,
+                           const float y)
+ {
+@@ -4248,10 +4311,7 @@ static void direct_handle(const SDL_TouchFingerEvent& e, const float x,
+ 		} else if (direct.g != DirectTouch::Gesture::Two) {
+ 			// A second finger: two-finger gesture, whatever the first
+ 			// one was doing.
+-			if (direct.scrolling) {
+-				direct.scrolling = false;
+-				MOUSE_EventButton(MouseButtonId::Right, false);
+-			}
++			if (direct.g == DirectTouch::Gesture::Scroll) direct_end_drag();
+ 			direct.g         = DirectTouch::Gesture::Two;
+ 			direct.down_at   = SDL_GetTicks();
+ 			direct.two_moved = false;
+@@ -4277,24 +4337,13 @@ static void direct_handle(const SDL_TouchFingerEvent& e, const float x,
+ 				direct.g     = DirectTouch::Gesture::Scroll;
+ 				touch.last_x = direct.down_x;  // the whole way counts
+ 				touch.last_y = direct.down_y;
+-				// The right button scrolls only over the map: bring the
+-				// pointer to where the finger came down first (it may still
+-				// be on the icon bar from the last tap).
+-				direct_jump_to(direct.down_nx, direct.down_ny, 0);
++				direct_start_drag();
+ 			} else {
+ 				break;
+ 			}
+ 			[[fallthrough]];
+ 		case DirectTouch::Gesture::Scroll:
+-			// Start scrolling once earlier jumps and clicks are done.
+-			if (!direct.scrolling && !direct_busy()) {
+-				direct.scrolling = true;
+-				direct.known     = false;  // the game may move its pointer
+-				MOUSE_EventButton(MouseButtonId::Right, true);
+-			}
+-			if (direct.scrolling) {
+-				touch_move_by(x, y, touch.scroll_scale);
+-			}
++			direct_drag_to(x, y);
+ 			break;
+ 		case DirectTouch::Gesture::Fine:
+ 			// Follow the finger once the pointer has arrived; until then
+@@ -4320,18 +4369,9 @@ static void direct_handle(const SDL_TouchFingerEvent& e, const float x,
+ 				direct.two_moved = true;
+ 				touch.last_x     = direct.down_x;
+ 				touch.last_y     = direct.down_y;
+-				direct_jump_to(direct.down_nx, direct.down_ny, 0);
+-			}
+-			if (direct.two_moved) {
+-				if (!direct.scrolling && !direct_busy()) {
+-					direct.scrolling = true;
+-					direct.known     = false;
+-					MOUSE_EventButton(MouseButtonId::Right, true);
+-				}
+-				if (direct.scrolling) {
+-					touch_move_by(cx, cy, touch.scroll_scale);
+-				}
++				direct_start_drag();
+ 			}
++			if (direct.two_moved) direct_drag_to(cx, cy);
+ 			break;
+ 		}
+ 		default: break;
+@@ -4344,10 +4384,8 @@ static void direct_handle(const SDL_TouchFingerEvent& e, const float x,
+ 			break;  // wait for the last finger
+ 		}
+ 		const uint32_t held = SDL_GetTicks() - direct.down_at;
+-		if (direct.scrolling) {
+-			direct.scrolling = false;
+-			MOUSE_EventButton(MouseButtonId::Right, false);
+-		}
++		if (direct.g == DirectTouch::Gesture::Scroll ||
++		    (direct.g == DirectTouch::Gesture::Two && direct.two_moved)) direct_end_drag();
+ 		switch (direct.g) {
+ 		case DirectTouch::Gesture::Pending:
+ 			direct_jump_to(direct.down_nx, direct.down_ny, 1);
+@@ -4392,7 +4430,9 @@ static void touch_handle(const SDL_TouchFingerEvent& e)
+ 	float x = 0, y = 0;
+ 	touch_to_window(e.x, e.y, x, y);
+ 	if (direct.enabled) {
+-		direct_handle(e, x, y);
++		if (e.type == SDL_FINGERDOWN || touch.fingers.count(e.fingerId)) {
++			direct_handle(e, x, y);
++		}
+ 		return;
+ 	}
+ 	switch (e.type) {
+@@ -4457,6 +4497,7 @@ struct PadLayer {
+ 	float acc_x = 0, acc_y = 0;
+ 	bool scroll_right = false;
+ 	bool b_right = false;
++	bool b_left = false;
+ 	// d-pad held: first step at once, repeating after 300 ms every 40 ms
+ 	int dpad_dx = 0, dpad_dy = 0;
+ 	uint64_t dpad_next = 0;
+@@ -4778,6 +4819,10 @@ static void tstick_tick()
+ 	const float d    = std::hypot(dx, dy);
+ 	const float dead = 0.12f * tstick.radius;
+ 	using S = TouchStick::State;
++	if (direct.enabled && direct.g != DirectTouch::Gesture::None) {
++		tstick_release();
++		return;
++	}
+ 	if (tstick.state == S::Idle) {
+ 		if (d < dead || (direct.enabled && direct_busy())) {
+ 			return;
+@@ -4879,7 +4924,7 @@ static void pad_tick()
+ 		MOUSE_EventButton(MouseButtonId::Right, true);
+ 	} else if (!scrolling && padl.scroll_right) {
+ 		padl.scroll_right = false;
+-		MOUSE_EventButton(MouseButtonId::Right, false);
++		if (!padl.b_right) MOUSE_EventButton(MouseButtonId::Right, false);
+ 	}
+ 	padl.acc_x += (lx + (scrolling ? rx * 0.6f : 0.0f)) * padl.speed * factor * dt;
+ 	padl.acc_y += (ly + (scrolling ? ry * 0.6f : 0.0f)) * padl.speed * factor * dt;
+@@ -4937,6 +4982,7 @@ static void pad_button(const SDL_ControllerButtonEvent& e)
+ 	}
+ 	switch (e.button) {
+ 	case SDL_CONTROLLER_BUTTON_A:
++		padl.b_left = down;
+ 		MOUSE_EventButton(MouseButtonId::Left, down);
+ 		break;
+ 	case SDL_CONTROLLER_BUTTON_B:
+@@ -4945,7 +4991,10 @@ static void pad_button(const SDL_ControllerButtonEvent& e)
+ 			MOUSE_EventButton(MouseButtonId::Right, down);
+ 		}
+ 		break;
+-	case SDL_CONTROLLER_BUTTON_START: KEYBOARD_AddKey(KBD_esc, down); break;
++	case SDL_CONTROLLER_BUTTON_START:
++		if (down) padl.pressed[e.button] = KBD_esc;
++		KEYBOARD_AddKey(KBD_esc, down);
++		break;
+ 	case SDL_CONTROLLER_BUTTON_DPAD_UP:
+ 	case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
+ 	case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
+@@ -4976,6 +5025,56 @@ static void pad_button(const SDL_ControllerButtonEvent& e)
+ 	}
+ }
+ 
++static void pad_release_inputs()
++{
++	if (padl.b_left) MOUSE_EventButton(MouseButtonId::Left, false);
++	if (padl.b_right || padl.scroll_right) MOUSE_EventButton(MouseButtonId::Right, false);
++	for (const auto& entry : padl.pressed) KEYBOARD_AddKey(entry.second, false);
++	padl.pressed.clear();
++	padl.b_left = padl.b_right = padl.scroll_right = false;
++	padl.view_held = false;
++	padl.view_used = true;
++	padl.dpad_dx = padl.dpad_dy = 0;
++	padl.acc_x = padl.acc_y = 0;
++	padl.last_ns = 0;
++}
++
++static bool jolla_input_active = true;
++
++static void release_jolla_inputs()
++{
++	jolla_input_active = false;
++	pad_release_inputs();
++	tstick_release();
++	tstick.down = false;
++	for (const auto& entry : tbuttons.held) {
++		if (entry.second != KBD_NONE) KEYBOARD_AddKey(entry.second, false);
++	}
++	tbuttons.held.clear();
++	tbuttons.where.clear();
++	if (direct.release_at) MOUSE_EventButton(direct.release_button, false);
++	if (direct.scrolling || touch.right) MOUSE_EventButton(MouseButtonId::Right, false);
++	if (touch_release_at) MOUSE_EventButton(MouseButtonId::Left, false);
++	touch_release_at = 0;
++	touch.tap = touch.right = false;
++	touch.fingers.clear();
++	direct.jumps.clear();
++	direct.press_at = direct.release_at = direct.shot_at = 0;
++	direct.scrolling = direct.step_sent = direct.known = direct.capture_sent = false;
++	direct.g = DirectTouch::Gesture::None;
++}
++
++static void pad_refresh()
++{
++	if (!padl.enabled) return;
++	if (padl.pad && !SDL_GameControllerGetAttached(padl.pad)) {
++		pad_release_inputs();
++		SDL_GameControllerClose(padl.pad);
++		padl.pad = nullptr;
++	}
++	pad_open();
++}
++
+ bool GFX_Events()
+ {
+ #if defined(MACOSX)
+@@ -5005,7 +5104,7 @@ bool GFX_Events()
+ 		tstick_tick();
+ 		touch_tick();
+ 	}
+-	if (padl.enabled) {
++	if (padl.enabled && jolla_input_active) {
+ 		pad_tick();
+ 	}
+ 	while (SDL_PollEvent(&event)) {
+@@ -5094,6 +5193,8 @@ bool GFX_Events()
+ 			}	continue;
+ 
+ 			case SDL_WINDOWEVENT_FOCUS_GAINED:
++				jolla_input_active = true;
++				pad_refresh();
+ 				apply_active_settings();
+ 				[[fallthrough]];
+ 			case SDL_WINDOWEVENT_EXPOSED:
+@@ -5119,6 +5220,7 @@ bool GFX_Events()
+ 				continue;
+ 
+ 			case SDL_WINDOWEVENT_FOCUS_LOST:
++				release_jolla_inputs();
+ 				// LOG_DEBUG("SDL: Window has lost keyboard focus");
+ #ifdef WIN32
+ 				if (sdl.desktop.fullscreen) {
+@@ -5219,6 +5321,7 @@ bool GFX_Events()
+ 			}
+ 
+ 			case SDL_WINDOWEVENT_MINIMIZED:
++				release_jolla_inputs();
+ 				// LOG_DEBUG("SDL: Window has been minimized");
+ 				ApplyInactiveSettings();
+ 				break;
+@@ -5289,6 +5392,8 @@ bool GFX_Events()
+ 									GFX_RefreshTitle();
+ 									if (ev.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
+ 										paused = false;
++										jolla_input_active = true;
++										pad_refresh();
+ 										apply_active_settings();
+ 									}
+ 								}
+@@ -5313,27 +5418,19 @@ bool GFX_Events()
+ 			break; // end of SDL_WINDOWEVENT
+ 
+ 		case SDL_CONTROLLERDEVICEADDED:
+-			if (padl.enabled) {
+-				pad_open();
+-			}
+-			break;
+ 		case SDL_CONTROLLERDEVICEREMOVED:
+-			if (padl.enabled && padl.pad &&
+-			    !SDL_GameControllerGetAttached(padl.pad)) {
+-				SDL_GameControllerClose(padl.pad);
+-				padl.pad = nullptr;
+-			}
++			pad_refresh();
+ 			break;
+ 		case SDL_CONTROLLERBUTTONDOWN:
+ 		case SDL_CONTROLLERBUTTONUP:
+-			if (padl.enabled && padl.pad) {
++			if (padl.enabled && padl.pad && jolla_input_active) {
+ 				pad_button(event.cbutton);
+ 			}
+ 			break;
+ 		case SDL_FINGERDOWN:
+ 		case SDL_FINGERMOTION:
+ 		case SDL_FINGERUP:
+-			if (touch.enabled) {
++			if (touch.enabled && jolla_input_active) {
+ 				touch_handle(event.tfinger);
+ 			}
+ 			break;

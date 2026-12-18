@@ -1,0 +1,15 @@
+name: Test port
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check installer and save preservation
+        run: sh tests/install.sh
+      - name: Apply the patches to DOSBox Staging and test input
+        run: sh tools/build.sh --test

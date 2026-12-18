@@ -1,0 +1,20 @@
+diff --git a/src/gui/sdlmain.cpp b/src/gui/sdlmain.cpp
+index 1a1e035..a5fc463 100644
+--- a/src/gui/sdlmain.cpp
++++ b/src/gui/sdlmain.cpp
+@@ -4022,7 +4022,14 @@ static void touch_to_pixels(const float nx, const float ny, float& x, float& y)
+ 	SDL_Rect b = {};
+ 	if (!touch_space_window &&
+ 	    SDL_GetDisplayBounds(SDL_GetWindowDisplayIndex(sdl.window), &b) == 0 &&
+-	    b.w > 0 && b.h > 0 && ((b.w > b.h) == (w > h))) {
++	    b.w > 0 && b.h > 0) {
++		// The display may report itself turned (2272x1032 for a portrait
++		// window when started with the phone held sideways, seen in Wargus
++		// 03.12.2026); skipping it then scaled by the window again. Match
++		// the display's long side to the window's.
++		if ((b.w > b.h) != (w > h)) {
++			std::swap(b.w, b.h);
++		}
+ 		int wx = 0, wy = 0;
+ 		SDL_GetWindowPosition(sdl.window, &wx, &wy);
+ 		sw = static_cast<float>(b.w);

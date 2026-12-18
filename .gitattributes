@@ -1,0 +1,4 @@
+*.patch -text whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
+*.sh text eol=lf
+tools/zig/* text eol=lf
+*.png binary

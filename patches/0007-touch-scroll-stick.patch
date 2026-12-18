@@ -1,0 +1,243 @@
+diff --git a/src/gui/sdlmain.cpp b/src/gui/sdlmain.cpp
+index 7b1fc0c..1c03fbe 100644
+--- a/src/gui/sdlmain.cpp
++++ b/src/gui/sdlmain.cpp
+@@ -4046,6 +4046,8 @@ static void touch_to_pixels(const float nx, const float ny, float& x, float& y)
+ 	}
+ }
+ 
++static void direct_jump_px(const float px, const float py, const int after);
++
+ // Queue a jump of the pointer to the touched point, then an action.
+ static void direct_jump_to(const float nx, const float ny, const int after)
+ {
+@@ -4053,8 +4055,12 @@ static void direct_jump_to(const float nx, const float ny, const int after)
+ 	touch_to_pixels(nx, ny, px, py);
+ 	// The screen reports the middle of the finger's contact, not where one
+ 	// aims; DOSBOX_TOUCH_OFFSET corrects that (landscape screen pixels).
+-	px += direct.offset_x;
+-	py += direct.offset_y;
++	direct_jump_px(px + direct.offset_x, py + direct.offset_y, after);
++}
++
++// Queue a jump to a point in landscape screen pixels, then an action.
++static void direct_jump_px(const float px, const float py, const int after)
++{
+ 	const auto& r  = sdl.draw_rect_px;
+ 	const float gw = static_cast<float>(sdl.draw.render_width_px) /
+ 	                 (sdl.draw.width_was_doubled ? 2.0f : 1.0f);
+@@ -4485,6 +4491,36 @@ struct TouchButtons {
+ };
+ static TouchButtons tbuttons = {};
+ 
++// Scroll stick in a side bar (Jolla port): "pad" rows in DOSBOX_TOUCH_BUTTONS
++// (kept as KBD_NONE) form one field. Where the thumb comes down is the
++// centre; moving it away scrolls like the pad's right stick (right button
++// held, pointer moved), faster the farther out, until the thumb lifts. The
++// thumb may leave the field. With direct touch the pointer first jumps onto
++// the map, because the right button scrolls only there
++// (DOSBOX_TOUCH_STICK_AT="fx,fy", share of the game picture, default
++// 0.5,0.45). DOSBOX_TOUCH_STICK="radius,speed": screen pixels for full
++// deflection (default 140) and pointer pixels per second there (default 540,
++// the pad's right stick).
++struct TouchStick {
++	bool down = false;
++	SDL_FingerID finger = 0;
++	float ox = 0, oy = 0, x = 0, y = 0;  // landscape screen pixels
++	enum class State { Idle, Jumping, Scrolling } state = State::Idle;
++	float acc_x = 0, acc_y = 0;
++	uint64_t last_ms = 0;
++	float radius = 140.0f, speed = 540.0f;
++	float at_x = 0.5f, at_y = 0.45f;
++};
++static TouchStick tstick = {};
++
++static void tstick_release()
++{
++	if (tstick.state == TouchStick::State::Scrolling) {
++		MOUSE_EventButton(MouseButtonId::Right, false);
++	}
++	tstick.state = TouchStick::State::Idle;
++}
++
+ static bool touch_buttons_active()
+ {
+ 	return !padl.pad && (!tbuttons.keys[0].empty() || !tbuttons.keys[1].empty());
+@@ -4570,10 +4606,20 @@ static void pad_overlay_draw(const SDL_Rect& r)
+ 		if (!t || !n || !side_bar_rect(r, side, overlay_tex[4 + side], dst)) {
+ 			continue;
+ 		}
++		// The stick's rows light up together.
++		const auto& keys = tbuttons.keys[side];
++		int first = row, last = row;
++		while (keys[row] == KBD_NONE && first > 0 && keys[first - 1] == KBD_NONE) {
++			--first;
++		}
++		while (keys[row] == KBD_NONE && last < n - 1 && keys[last + 1] == KBD_NONE) {
++			++last;
++		}
++		const int rows = last - first + 1;
+ 		int tw = 0, th = 0;
+ 		SDL_QueryTexture(t, nullptr, nullptr, &tw, &th);
+-		const SDL_Rect src = {0, row * th / n, tw, th / n};
+-		copy_landscape(t, {dst.x, dst.y + row * dst.h / n, dst.w, dst.h / n}, &src);
++		const SDL_Rect src = {0, first * th / n, tw, rows * th / n};
++		copy_landscape(t, {dst.x, dst.y + first * dst.h / n, dst.w, rows * dst.h / n}, &src);
+ 	}
+ }
+ 
+@@ -4586,8 +4632,18 @@ static bool touch_buttons_handle(const SDL_TouchFingerEvent& e)
+ 		if (k == tbuttons.held.end()) {
+ 			return false;
+ 		}
++		const bool stick = (k->second == KBD_NONE) && tstick.down &&
++		                   (tstick.finger == e.fingerId);
++		if (stick && e.type == SDL_FINGERMOTION) {
++			touch_to_pixels(e.x, e.y, tstick.x, tstick.y);
++		}
+ 		if (e.type == SDL_FINGERUP) {
+-			KEYBOARD_AddKey(k->second, false);
++			if (stick) {
++				tstick_release();
++				tstick.down = false;
++			} else if (k->second != KBD_NONE) {
++				KEYBOARD_AddKey(k->second, false);
++			}
+ 			tbuttons.held.erase(k);
+ 			tbuttons.where.erase(e.fingerId);
+ 		}
+@@ -4610,7 +4666,19 @@ static bool touch_buttons_handle(const SDL_TouchFingerEvent& e)
+ 		}
+ 		const int row = std::clamp(static_cast<int>((y - dst.y) * n / dst.h), 0, n - 1);
+ 		const KBD_KEYS key = tbuttons.keys[side][row];
+-		KEYBOARD_AddKey(key, true);
++		if (key != KBD_NONE) {
++			KEYBOARD_AddKey(key, true);
++		} else if (!tstick.down) {
++			// A second thumb on the stick is held but does nothing.
++			tstick.down    = true;
++			tstick.finger  = e.fingerId;
++			tstick.ox      = x;
++			tstick.oy      = y;
++			tstick.x       = x;
++			tstick.y       = y;
++			tstick.state   = TouchStick::State::Idle;
++			tstick.last_ms = 0;
++		}
+ 		tbuttons.held[e.fingerId]  = key;
+ 		tbuttons.where[e.fingerId] = {side, row};
+ 		return true;
+@@ -4694,6 +4762,66 @@ static void pointer_move(const float dx, const float dy)
+ 	                 static_cast<int32_t>(touch.ptr_y));
+ }
+ 
++// The scroll stick (see TouchStick); runs before the direct touch tick, so
++// that a tap of the other hand finds the right button released.
++static void tstick_tick()
++{
++	if (!tstick.down) {
++		return;
++	}
++	const uint64_t now = SDL_GetTicks64();
++	const float dt = tstick.last_ms ? static_cast<float>(now - tstick.last_ms) / 1000.0f
++	                                : 0.0f;
++	tstick.last_ms = now;
++	const float dx = tstick.x - tstick.ox;
++	const float dy = tstick.y - tstick.oy;
++	const float d    = std::hypot(dx, dy);
++	const float dead = 0.12f * tstick.radius;
++	using S = TouchStick::State;
++	if (tstick.state == S::Idle) {
++		if (d < dead || (direct.enabled && direct_busy())) {
++			return;
++		}
++		if (direct.enabled) {
++			const auto& r = sdl.draw_rect_px;
++			direct_jump_px(r.x + r.w * tstick.at_x, r.y + r.h * tstick.at_y, 0);
++		}
++		tstick.state = S::Jumping;
++		return;
++	}
++	if (tstick.state == S::Jumping) {
++		if (direct.enabled && direct_busy()) {
++			return;
++		}
++		MOUSE_EventButton(MouseButtonId::Right, true);
++		tstick.state = S::Scrolling;
++		tstick.acc_x = 0;
++		tstick.acc_y = 0;
++		return;
++	}
++	// Scrolling. The other hand tapped: let go, its jump must not scroll;
++	// afterwards the stick takes the pointer back onto the map.
++	if (direct.enabled && direct_busy()) {
++		tstick_release();
++		return;
++	}
++	if (d <= dead || dt <= 0.0f || dt > 0.1f) {
++		return;
++	}
++	// Square curve after the dead zone, like the pad's sticks.
++	const float t = std::min(1.0f, (d - dead) / (tstick.radius - dead));
++	const float v = t * t * tstick.speed;
++	tstick.acc_x += dx / d * v * dt;
++	tstick.acc_y += dy / d * v * dt;
++	const float mx = std::trunc(tstick.acc_x);
++	const float my = std::trunc(tstick.acc_y);
++	if (mx != 0.0f || my != 0.0f) {
++		tstick.acc_x -= mx;
++		tstick.acc_y -= my;
++		pointer_move(mx, my);
++	}
++}
++
+ static float pad_axis(SDL_GameControllerAxis a)
+ {
+ 	const float v = SDL_GameControllerGetAxis(padl.pad, a) / 32767.0f;
+@@ -4874,6 +5002,7 @@ bool GFX_Events()
+ 	}
+ #endif
+ 	if (touch.enabled) {
++		tstick_tick();
+ 		touch_tick();
+ 	}
+ 	if (padl.enabled) {
+@@ -6212,13 +6341,14 @@ int sdl_main(int argc, char* argv[])
+ 			direct.fine_scale = static_cast<float>(atof(f));
+ 		}
+ 		if (const char* b = getenv("DOSBOX_TOUCH_BUTTONS")) {
+-			// "left keys|right keys", comma-separated key names
++			// "left keys|right keys", comma-separated key names; "pad"
++			// is a row of the scroll stick
+ 			int side = 0;
+ 			std::string name;
+ 			for (const char* p = b;; ++p) {
+ 				if (*p == ',' || *p == '|' || *p == '\0') {
+ 					const auto k = pad_key_by_name(name);
+-					if (k != KBD_NONE) {
++					if (k != KBD_NONE || name == "pad") {
+ 						tbuttons.keys[side].push_back(k);
+ 					}
+ 					name.clear();
+@@ -6232,6 +6362,21 @@ int sdl_main(int argc, char* argv[])
+ 					name += *p;
+ 				}
+ 			}
++			int stick_rows = 0;
++			for (const auto& keys : tbuttons.keys) {
++				stick_rows += static_cast<int>(
++				        std::count(keys.begin(), keys.end(), KBD_NONE));
++			}
++			LOG_MSG("TOUCH: Buttons left %zu, right %zu, stick rows %d",
++			        tbuttons.keys[0].size(), tbuttons.keys[1].size(),
++			        stick_rows);
++		}
++		if (const char* s = getenv("DOSBOX_TOUCH_STICK")) {
++			sscanf(s, "%f,%f", &tstick.radius, &tstick.speed);
++			tstick.radius = std::max(tstick.radius, 20.0f);
++		}
++		if (const char* s = getenv("DOSBOX_TOUCH_STICK_AT")) {
++			sscanf(s, "%f,%f", &tstick.at_x, &tstick.at_y);
+ 		}
+ 		if (const char* s = getenv("DOSBOX_TOUCH_SPACE")) {
+ 			touch_space_window = std::string(s) == "window";
