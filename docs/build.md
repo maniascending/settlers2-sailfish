@@ -43,7 +43,7 @@ Use a clean checkout after committing your changes, run the full build and both 
 
 On a phone, check the following before reporting a new device as supported.
 
-1. Open from the app grid with portrait lock on. Confirm correct colours and direct taps near both edges.
+1. Open from the app grid with portrait lock on. Tap a landmark near the right edge, minimise the game and repeat after returning. Check that you can tap the close box on a window at the very top of the map.
 2. Open a free game. Tap and hold the hammer, then place a flag. Pan with the stick while aiming with the other hand.
 3. Connect and disconnect the controller. Check the View layer and return to the game after switching apps.
 4. Save to a free slot, quit, reopen and load that slot. Check music and effects separately.
@@ -56,5 +56,10 @@ On a phone, check the following before reporting a new device as supported.
 | 0005–0007 | Direct pointing for a game using relative mouse movement, CPU affinity and scroll stick |
 | 0008–0009 | Input handover, release on focus change and display coordinates |
 | 0010 | Monochrome buttons, read-only Gold 1.51 state checks and temporary building help |
+| 0011 | Current SDL window coordinates after switching apps, top-edge aiming and a square thumbstick |
+
+On the Jolla Phone the logical window height can change from 2272 to 2186 when the app loses focus. The drawable stays at 2186. SDL normalises touch against the logical window. Read its current dimensions on each event, then rotate into the game's coordinate space. A fixed horizontal offset would miss targets by different amounts across the map.
+
+`DOSBOX_TOUCH_TOP` adjusts the upward correction for one-finger taps and the start of fine aiming. The default is 30 display pixels. The correction fades between 64 and 144 pixels from the top of the game after the usual finger offset. Set it to 0 to disable or choose a value up to 64. Side buttons, scrolling gestures and controller input are independent of this setting.
 
 The game can move its own pointer after a click. Direct touch re-establishes the position before aiming. Button indicators read the emulated game’s memory only after checking the version and pointer bounds. Unrecognised states leave indicators neutral. The port’s renderer draws the side panels after the DOS frame, so a raw DOS capture alone misses them.

@@ -1,16 +1,18 @@
 # Die Siedler II Gold auf Sailfish OS
 
-[**ARM64-Download**](https://github.com/maniascending/settlers2-sailfish/releases/latest) · [English guide](README.md) · [Steuerung](#steuerung) · [Stolpersteine](#stolpersteine) · [Selbst bauen](docs/build.md)
+[**ARM64-Vorabversion**](https://github.com/maniascending/settlers2-sailfish/releases/tag/v0.1.1-rc.1) · [Stabile Version](https://github.com/maniascending/settlers2-sailfish/releases/latest) · [English guide](README.md) · [Steuerung](#steuerung) · [Stolpersteine](#stolpersteine) · [Selbst bauen](docs/build.md)
 
 Halte rechts den Hammer gedrückt. Die Bauplätze erscheinen auf der Karte. Tippe mit der linken Hand auf den gewünschten Platz und lass den Hammer wieder los. So bleibt die Karte zwischen zwei Bauaufträgen frei.
 
-![Winterkarte mit Bauplätzen, Gebäudenamen und Status. Die aktiven Tasten sind hell hinterlegt.](docs/screenshots/building-sites.png)
+![Siedlung mit Bauplätzen, Gebäudenamen und Produktionszahlen. Rechts unter dem hell hinterlegten Hammer sitzt der quadratische Scrollstick.](docs/screenshots/building-sites.png)
 
-*Gold 1.51 mit aktiver Bauhilfe. Diese Spielszene stammt aus dem SDL-Test am Rechner mit den Tastenleisten des Ports.*
+*Gold 1.51 mit aktiver Bauhilfe. Aufgenommen auf dem Jolla Phone (2026) mit dem SDL-Software-Renderer.*
 
 Der Port bringt die DOS-Fassung von **Die Siedler II Gold** mit einer angepassten [DOSBox Staging 0.82.2](https://github.com/dosbox-staging/dosbox-staging/releases/tag/v0.82.2) aufs Jolla Phone. Du brauchst eine eigene installierte [Gold Edition von GOG](https://www.gog.com/en/game/the_settlers_2_gold_edition). Das Paket enthält weder Spieldaten noch Spielstände.
 
 ## Vor dem Start
+
+Diese Anleitung gilt für **v0.1.1-rc.1**. Die Vorabversion korrigiert den Zeigerversatz nach einem App-Wechsel und lässt die Karte in kleineren Schritten scrollen. Für die stabile Version gibt es eine [eigene Anleitung](https://github.com/maniascending/settlers2-sailfish/blob/v0.1.0/README.de.md).
 
 - **Gerät** — Jolla Phone (2026) mit Sailfish OS 5.2 und ARM64. Die Leisten sind auf Gold 1.51 abgestimmt. Andere Geräte, die History Edition und die Neuauflage zum zehnten Jubiläum sind ungeprüft.
 - **Spielerfahrung** — Freies Spiel und mehrere Kampagnenmissionen liefen auf dem Jolla. Mit Touch allein kannst du spielen. Ein Razer Kishi V3 funktioniert ebenfalls.
@@ -21,7 +23,7 @@ Der Port bringt die DOS-Fassung von **Die Siedler II Gold** mit einer angepasste
 
 ### 1. Dateien am Rechner vorbereiten
 
-Lade aus dem [Release](https://github.com/maniascending/settlers2-sailfish/releases/tag/v0.1.0) die Dateien `settlers2-sailfish-0.1.0-aarch64.tar.gz` und `SHA256SUMS`. Die automatisch erzeugte Quellcode-ZIP enthält kein ausführbares Programm.
+Lade aus dem [Release](https://github.com/maniascending/settlers2-sailfish/releases/tag/v0.1.1-rc.1) die Dateien `settlers2-sailfish-0.1.1-rc.1-aarch64.tar.gz` und `SHA256SUMS`. Die automatisch erzeugte Quellcode-ZIP enthält kein ausführbares Programm.
 
 Kopiere den **gesamten installierten GOG-Spielordner** neben die beiden Downloads. Nenne die Kopie `S2`. Der GOG-Installer allein reicht nicht. Prüfe vor dem Übertragen diese Namen samt Groß- und Kleinschreibung. Behalte auch alle weiteren Dateien und Unterordner.
 
@@ -52,7 +54,7 @@ Aktiviere auf dem entsperrten Telefon [Entwicklermodus und Fernverbindung](https
 PHONE=defaultuser@192.168.2.15
 ssh "$PHONE" 'mkdir -p ~/settlers2'
 scp -r S2 "$PHONE:settlers2/"
-scp settlers2-sailfish-0.1.0-aarch64.tar.gz SHA256SUMS "$PHONE:settlers2/"
+scp settlers2-sailfish-0.1.1-rc.1-aarch64.tar.gz SHA256SUMS "$PHONE:settlers2/"
 ssh "$PHONE"
 ```
 
@@ -62,22 +64,22 @@ Nach dem letzten Befehl arbeitest du **auf dem Jolla**. Prüfe das Archiv mit de
 
 ```sh
 cd ~/settlers2
-grep '  settlers2-sailfish-0.1.0-aarch64.tar.gz$' SHA256SUMS | sha256sum -c -
+grep '  settlers2-sailfish-0.1.1-rc.1-aarch64.tar.gz$' SHA256SUMS | sha256sum -c -
 ```
 
 Erst wenn die Prüfung `OK` meldet, entpackst und installierst du das Paket.
 
 ```sh
-tar -xzf settlers2-sailfish-0.1.0-aarch64.tar.gz
-cd settlers2-sailfish-0.1.0
+tar -xzf settlers2-sailfish-0.1.1-rc.1-aarch64.tar.gz
+cd settlers2-sailfish-0.1.1-rc.1
 sh install.sh --check && sh install.sh
 ```
 
 Öffne **Siedler II** im App-Raster. Der erste Tipp kann den Mauszeiger einfangen. Starte ein freies Spiel und tippe rechts auf den Hammer. Wenn die Menüs zu klein sind, wähle im Hauptmenü des Spiels **640 × 480**. Schalte die Fernverbindung nach der Übertragung wieder aus.
 
-![Der Titelbildschirm von Die Siedler II Gold mit beiden Tastenleisten und dem runden Stick rechts.](docs/screenshots/jolla-title.png)
+![Der Titelbildschirm von Die Siedler II Gold mit beiden Tastenleisten und dem quadratischen Stick rechts.](docs/screenshots/jolla-title.png)
 
-*Direkt aus der SDL-Ausgabe eines Testbuilds auf dem Jolla Phone (2026) aufgenommen, mit Software-Renderer ohne sichtbares Fenster.*
+*Titelbild der Vorabversion mit quadratischem Scrollstick, direkt auf dem Jolla Phone (2026) aufgenommen.*
 
 ## Steuerung
 
@@ -87,7 +89,7 @@ sh install.sh --check && sh install.sh
 | Sofort wischen | Karte verschieben |
 | 450 ms stillhalten, zielen, loslassen | Zeiger mit halber Geschwindigkeit bewegen und klicken |
 | Mit zwei Fingern tippen | Rechtsklick |
-| Runden Stick rechts auslenken | Karte verschieben. Je weiter du ziehst, desto schneller. Loslassen stoppt die Bewegung. |
+| Scrollstick rechts auslenken | Karte verschieben. Je weiter du ziehst, desto schneller. Loslassen stoppt die Bewegung. |
 
 **Links von oben nach unten** findest du Status, Gebäudenamen, Zoom, Karte, Nachrichten und Hauptquartier.
 
@@ -99,7 +101,8 @@ sh install.sh --check && sh install.sh
 
 | Problem | Abhilfe |
 | --- | --- |
-| Der Zeiger liegt weit daneben | Spiel schließen, Hochformat fest einstellen, neu starten. Bei kleinem konstantem Versatz in `~/settlers2/port/dosbox.env` den Wert `DOSBOX_TOUCH_OFFSET=0,0` ausprobieren. |
+| Nach einem App-Wechsel liegt der Zeiger zu weit rechts | In v0.1.0 das Spiel schließen, Hochformat fest einstellen und neu starten. Die Vorabversion berücksichtigt die geänderte Fenstergröße automatisch. Lass deine Kalibrierung unverändert. |
+| Tipps am oberen Rand landen zu hoch | In der Vorabversion den Wert `DOSBOX_TOUCH_TOP` in `~/settlers2/port/dosbox.env` verkleinern und das Spiel neu starten. Voreingestellt sind 30 Pixel. Mit 0 schaltest du die zusätzliche Korrektur aus. |
 | Wischen löst einen Klick aus | Innerhalb der ersten 450 ms losziehen. Auf freier Karte beginnen, außerhalb der unteren Symbolleiste. |
 | Die Randtasten fehlen oder zeigen Text | Controller abziehen. Unter `~/settlers2/port/overlay` müssen zehn BMP-Dateien liegen. |
 | Die Tasten leuchten nicht | Der Port liest die Schaltzustände aus dem emulierten Speicher von Gold 1.51. In Menüs und bei unbekannter Version bleiben die Anzeigen neutral. Der Hammer sendet dann einen einzelnen Tastendruck. |
@@ -110,7 +113,9 @@ sh install.sh --check && sh install.sh
 
 ## Updates und Spielstände
 
-Beende das Spiel. Sichere **`~/settlers2/S2/SAVE/`** auf dem Rechner. Übertrage nur das neue Archiv und die Prüfsummen und wiederhole Schritt 3 mit der neuen Versionsnummer. Der Installer übernimmt `dosbox.env` und `s2.conf`. Eine eigene Tastenreihenfolge stoppt das Update, damit Symbole und Druckflächen zusammenpassen.
+Beende das Spiel. Sichere **`~/settlers2/S2/SAVE/`** auf dem Rechner. Übertrage nur das neue Archiv und die Prüfsummen und wiederhole Schritt 3 mit der neuen Versionsnummer. Der Installer übernimmt `dosbox.env` und alle eigenen Änderungen an `s2.conf`. Eine eigene Tastenreihenfolge stoppt das Update, damit Symbole und Druckflächen zusammenpassen.
+
+Der Installer der Vorabversion erhöht `cpu_cycles_protected` nur dann von 20000 auf 40000, wenn `s2.conf` noch exakt der Vorlage von v0.1.0 entspricht. Hast du die Datei angepasst, kannst du für flüssigeres Scrollen unter `[cpu]` selbst `cpu_cycles_protected = 40000` eintragen.
 
 Die vorige Fassung liegt in `~/settlers2/previous.*/port`. Für die Rückkehr bei geschlossenem Spiel den aktuellen Ordner `port` umbenennen und den gewünschten alten Ordner wieder als `~/settlers2/port` einsetzen.
 

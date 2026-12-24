@@ -5,10 +5,10 @@ src=${DS_SRC:?Use tools/build.sh --test}/src/gui/sdlmain.cpp
 out=$(mktemp -d)
 trap 'rm -f "$out/backend.inc" "$out/input" "$out/sdlmain.cpp"; rmdir "$out"' EXIT
 awk '
-  /^struct TouchGestures |^static void direct_jump_px\(.*;$/ ||
+  /^struct TouchGestures / ||
   /^struct PadLayer |^struct TouchButtons |^static void pointer_move\(.*$/ ||
   /^static void pad_tick\(\)|^static void pad_release_inputs\(\)/ { capture=1 }
-  /^\/\/ Normalized touch coordinates|^\/\/ A click must last|^\/\/ Cheat sheets|^static bool touch_buttons_active\(/ ||
+  /^\/\/ A click must last|^\/\/ Cheat sheets|^static bool touch_buttons_active\(/ ||
   /^static void pad_open\(|^static void pad_button\(|^bool GFX_Events\(/ { capture=0 }
   capture { print }
 ' "$src" > "$out/backend.inc"

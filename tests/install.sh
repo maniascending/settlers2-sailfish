@@ -47,6 +47,13 @@ grep -Fx "DOSBOX_PAD_OVERLAY=$port/overlay" "$port/dosbox.env"
 grep -Fx "mount c $game" "$port/s2.conf"
 grep -F OPL3.MDI "$game/DRIVERS/MDI.INI"
 cmp "$game/DRIVERS/MDI.INI.mt32" "$tmp/original"
+grep -Fx 'cpu_cycles_protected = 40000' "$port/s2.conf"
+sed 's/^cpu_cycles_protected = 40000$/cpu_cycles_protected = 20000/' "$port/s2.conf" > "$tmp/old"
+cp "$tmp/old" "$port/s2.conf"
+sh install.sh
+grep -Fx 'cpu_cycles_protected = 40000' "$port/s2.conf"
+cmp "$tmp/old" "$HOME"/settlers2/previous.*/port/s2.conf
+cp "$tmp/old" "$port/s2.conf"
 sed 's/^DOSBOX_TOUCH_OFFSET=.*/DOSBOX_TOUCH_OFFSET=0,0/' "$port/dosbox.env" > "$tmp/custom"
 cp "$tmp/custom" "$port/dosbox.env"
 echo '# custom' >> "$port/s2.conf"
@@ -55,6 +62,7 @@ echo updated > build/dosbox
 sh install.sh
 cmp "$port/dosbox.env" "$tmp/custom"
 grep -Fx '# custom' "$port/s2.conf"
+grep -Fx 'cpu_cycles_protected = 20000' "$port/s2.conf"
 grep -Fx updated "$port/dosbox-touch"
 grep -Fx fixture "$HOME"/settlers2/previous.*/port/dosbox-touch
 grep -Fx 'DRIVER OTHER.MDI' "$game/DRIVERS/MDI.INI"

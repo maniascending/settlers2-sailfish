@@ -1,0 +1,142 @@
+diff --git a/src/gui/sdlmain.cpp b/src/gui/sdlmain.cpp
+--- a/src/gui/sdlmain.cpp
++++ b/src/gui/sdlmain.cpp
+@@ -3971,6 +3971,7 @@
+ 	uint32_t hold_ms = 450;
+ 	float fine_scale = 0.5f;
+ 	float offset_x = 0, offset_y = 0;
++	float top_assist = 0;
+ 	FILE* trace = nullptr;
+ 	uint32_t trace_at = 0;
+ 	bool capture_sent = false;
+@@ -4015,46 +4016,29 @@
+ 	fflush(direct.trace);
+ }
+ 
+-// Normalized touch coordinates to landscape window pixels, the space of
+-// sdl.draw_rect_px.
+-// On the Jolla touches arrive normalized to the whole screen (1032x2272),
+-// but the window is shorter (2186): scaled by the window, taps landed up to
+-// 4 % short along the long axis (probe shots, 12.11.2026). So the display
+-// bounds and the window position are the scale. DOSBOX_TOUCH_SPACE=window:
+-// scale by the window as before.
++// SDL Wayland normalizes a contact by the current logical window size.
++// On Sailfish this can change from 2272 to 2186 on focus loss while
++// the drawable stays 2186 pixels tall. Undo that normalization per event.
++// Keep the original drawable-based override for DOSBOX_TOUCH_SPACE=window.
+ static bool touch_space_window = false;
+ static void touch_to_pixels(const float nx, const float ny, float& x, float& y)
+ {
+-	int w = 0, h = 0;
++	int w = 0, h = 0, logical_w = 0, logical_h = 0;
+ 	SDL_GetWindowSizeInPixels(sdl.window, &w, &h);
+-	float sw = static_cast<float>(w), sh = static_cast<float>(h);
+-	float ox = 0, oy = 0;
+-	SDL_Rect b = {};
+-	if (!touch_space_window &&
+-	    SDL_GetDisplayBounds(SDL_GetWindowDisplayIndex(sdl.window), &b) == 0 &&
+-	    b.w > 0 && b.h > 0) {
+-		// The display may report itself turned (2272x1032 for a portrait
+-		// window when started with the phone held sideways, seen in Wargus
+-		// 03.12.2026); skipping it then scaled by the window again. Match
+-		// the display's long side to the window's.
+-		if ((b.w > b.h) != (w > h)) {
+-			std::swap(b.w, b.h);
+-		}
+-		int wx = 0, wy = 0;
+-		SDL_GetWindowPosition(sdl.window, &wx, &wy);
+-		sw = static_cast<float>(b.w);
+-		sh = static_cast<float>(b.h);
+-		ox = static_cast<float>(wx - b.x);
+-		oy = static_cast<float>(wy - b.y);
+-	}
+-	static bool logged = false;
+-	if (!logged) {
+-		logged = true;
+-		direct_log("space display %d,%d %dx%d window %dx%d at %.0f,%.0f -> scale %.0fx%.0f",
+-		           b.x, b.y, b.w, b.h, w, h, ox, oy, sw, sh);
+-	}
+-	const float px = nx * sw - ox;
+-	const float py = ny * sh - oy;
++	SDL_GetWindowSize(sdl.window, &logical_w, &logical_h);
++	const int sw = touch_space_window || logical_w <= 0 ? w : logical_w;
++	const int sh = touch_space_window || logical_h <= 0 ? h : logical_h;
++	if (direct.trace) {
++		static int prev_w = 0, prev_h = 0;
++		if (sw != prev_w || sh != prev_h) {
++			direct_log("space drawable %dx%d logical %dx%d scale %dx%d",
++			           w, h, logical_w, logical_h, sw, sh);
++			prev_w = sw;
++			prev_h = sh;
++		}
++	}
++	const float px = nx * sw;
++	const float py = ny * sh;
+ 	if (rotate_deg == 90) {
+ 		x = py;
+ 		y = static_cast<float>(w) - px;
+@@ -4076,7 +4060,15 @@
+ 	touch_to_pixels(nx, ny, px, py);
+ 	// The screen reports the middle of the finger's contact, not where one
+ 	// aims; DOSBOX_TOUCH_OFFSET corrects that (landscape screen pixels).
+-	direct_jump_px(px + direct.offset_x, py + direct.offset_y, after);
++	py += direct.offset_y;
++	// A fingertip overlaps the top bevel when aiming at a title bar.
++	// Assist one-finger taps and the start of fine aiming only. Fade
++	// continuously so targets below the title bar remain reachable.
++	if (after == 1 || direct.g == DirectTouch::Gesture::Fine) {
++		const float y = py - sdl.draw_rect_px.y;
++		py -= direct.top_assist * std::clamp((144.0f - y) / 80.0f, 0.0f, 1.0f);
++	}
++	direct_jump_px(px + direct.offset_x, py, after);
+ }
+ 
+ // Queue a jump to a point in landscape screen pixels, then an action.
+@@ -4711,7 +4703,7 @@
+ }
+ 
+ // Use one alpha mask for both shades of the stick. copy_landscape applies
+-// the same 90/270 degree transform to the knob as to the underlying disc.
++// the same 90/270 degree transform to the knob as to the square pad.
+ static SDL_Texture* knob_tex = nullptr;
+ 
+ static void overlay_reset()
+@@ -4731,9 +4723,11 @@
+ 		for (int y = 0; y < width; ++y) {
+ 			auto* p = static_cast<uint8_t*>(surface->pixels) + y * surface->pitch;
+ 			for (int x = 0; x < width; ++x) {
+-				const auto d = std::hypot(x - 63.5f, y - 63.5f);
++				const float dx = std::max(0.0f, std::abs(x - 63.5f) - 52.0f);
++				const float dy = std::max(0.0f, std::abs(y - 63.5f) - 52.0f);
++				const float d = std::hypot(dx, dy);
+ 				p[0] = p[1] = p[2] = 255;
+-				p[3] = static_cast<uint8_t>(255 * std::clamp(64.0f - d, 0.0f, 1.0f));
++				p[3] = static_cast<uint8_t>(255 * std::clamp(12.5f - d, 0.0f, 1.0f));
+ 				p += 4;
+ 			}
+ 		}
+@@ -4747,9 +4741,10 @@
+ 	const float unit = bar.w / 512.0f;
+ 	const float cx = bar.x + (side ? 231 : 301) * unit;
+ 	const float cy = bar.y + (row + end) * bar.h / (2.0f * n);
+-	const float radius = 0.45f * std::min((side ? 402 : 362) * unit,
+-	                                     float((end - row) * bar.h) / n);
+-	const auto size = std::max(1, int(std::lround(0.76f * radius)));
++	const float rows_h = float((end - row) * bar.h) / n;
++	const float radius = 0.5f * std::min((side ? 402 : 362) * unit,
++	                                    rows_h - 16.0f * unit);
++	const auto size = std::max(1, int(std::lround(0.68f * radius)));
+ 	const float dx = tstick.down ? tstick.x - tstick.ox : 0;
+ 	const float dy = tstick.down ? tstick.y - tstick.oy : 0;
+ 	const float scale = 0.60f * radius / std::max(tstick.radius, std::hypot(dx, dy));
+@@ -6645,6 +6640,10 @@
+ 		}
+ 		const char* s2 = getenv("DOSBOX_TOUCH_S2");
+ 		s2_touch_enabled = s2 && !strcmp(s2, "1");
++		if (s2_touch_enabled) {
++			const auto* top = getenv("DOSBOX_TOUCH_TOP");
++			direct.top_assist = top ? std::clamp(atoi(top), 0, 64) : 30;
++		}
+ 		if (const char* b = getenv("DOSBOX_TOUCH_BUTTONS")) {
+ 			// "left keys|right keys", comma-separated key names; "pad"
+ 			// is a row of the scroll stick

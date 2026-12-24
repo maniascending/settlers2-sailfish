@@ -3,7 +3,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 root=$PWD
-name=settlers2-sailfish-0.1.0
+version=0.1.1-rc.1
+name=settlers2-sailfish-$version
 stage=$(mktemp -d /tmp/settlers2-package.XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT
 export COPYFILE_DISABLE=1
@@ -34,7 +35,7 @@ for side in left right; do
     done
 done
 printf '%s\n' 'Installation / Anleitung' \
-    'https://github.com/maniascending/settlers2-sailfish/tree/v0.1.0' \
+    "https://github.com/maniascending/settlers2-sailfish/tree/v$version" \
     'Copy the full game to ~/settlers2/S2 first, including SAVE/MISSION.DAT.' \
     'Run sh install.sh --check and then sh install.sh as your Sailfish user.' \
     'Lock Sailfish to portrait. Hold the phone with the camera on the left.' > "$bin/INSTALL.txt"

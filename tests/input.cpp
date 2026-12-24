@@ -29,14 +29,20 @@ struct {
 	} draw;
 } sdl;
 int rotate_deg = 0;
+int window_w = 640, window_h = 480, drawable_h = 480;
 bool rotated()
 {
-	return false;
+	return rotate_deg == 90 || rotate_deg == 270;
 }
 void SDL_GetWindowSize(void*, int* w, int* h)
 {
-	*w = 640;
-	*h = 480;
+	*w = window_w;
+	*h = window_h;
+}
+void SDL_GetWindowSizeInPixels(void*, int* w, int* h)
+{
+	*w = window_w;
+	*h = drawable_h;
 }
 bool SDL_GetRelativeMouseMode()
 {
@@ -56,11 +62,6 @@ std::string MOUSEDOS_TraceReport()
 	return "";
 }
 void CAPTURE_RequestRawScreenshot() {}
-void touch_to_pixels(float nx, float ny, float& x, float& y)
-{
-	x = nx * 640;
-	y = ny * 480;
-}
 uint64_t SDL_GetTicks64()
 {
 	return ticks;
@@ -237,8 +238,56 @@ void tap(int x, int y)
 	finger(SDL_FINGERDOWN, x, y);
 	finger(SDL_FINGERUP, x, y);
 }
+static void check_window_and_edge()
+{
+	rotate_deg = 90;
+	window_w = 1032;
+	drawable_h = 2186;
+	sdl.draw_rect_px = {405, 0, 1376, 1032};
+	direct.offset_x = 8;
+	direct.offset_y = -16;
+	direct.top_assist = 30;
+	// Touch reports are normalized against a logical size that can
+	// change on focus loss even when the drawable stays the same.
+	for (const int height : {2272, 2186, 2186, 2272}) {
+		window_h = height;
+		for (int col = 0; col < drawable_h; ++col) {
+			float x = 0, y = 0;
+			touch_to_pixels(0.5f, float(col) / window_h, x, y);
+			assert(std::abs(x - col) < 0.001f && y == 516);
+		}
+		auto jump = [](float screen_y, int action) {
+			direct_jump_to(1 - screen_y / window_w, 629.f / window_h, action);
+			const auto j = direct.jumps.front();
+			direct.jumps.pop_front();
+			assert(std::abs(j.tx - 108) < 0.2f);
+			return j.ty;
+		};
+		// Target the close box at (108,8) in a 640x480 game.
+		assert(std::abs(jump(63, 1) - 8) < 0.2f);
+		assert(std::abs(jump(63, 2) - 47 / 2.15f) < 0.01f);
+		assert(std::abs(jump(63, 0) - 47 / 2.15f) < 0.01f);
+		direct.g = DirectTouch::Gesture::Fine;
+		assert(std::abs(jump(63, 0) - 8) < 0.2f);
+		direct.g = DirectTouch::Gesture::None;
+		float previous = 0;
+		for (int y = 0; y < window_w; ++y) {
+			const auto current = jump(float(y), 1);
+			assert(current >= previous && current - previous < 1.f);
+			if (y >= 160) assert(std::abs(current - (y-16)/2.15f) < 0.01f);
+			previous = current;
+		}
+	}
+	direct = {};
+	window_w = 640;
+	drawable_h = window_h = 480;
+	rotate_deg = 0;
+	sdl.draw_rect_px = {0, 0, 640, 480};
+	puts("OK: logical window changes, side panels, top edge, fine aim, drags");
+}
 int main()
 {
+	check_window_and_edge();
 	check_s2();
 	direct.enabled = true;
 	menu           = true;

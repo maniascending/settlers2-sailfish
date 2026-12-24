@@ -1,14 +1,16 @@
 # The Settlers II Gold on Sailfish OS
 
-[**Download for ARM64**](https://github.com/maniascending/settlers2-sailfish/releases/latest) · [**Deutsche Anleitung**](README.de.md) · [Controls](#controls) · [Troubleshooting](#troubleshooting) · [Build from source](docs/build.md)
+[**ARM64 release candidate**](https://github.com/maniascending/settlers2-sailfish/releases/tag/v0.1.1-rc.1) · [Stable release](https://github.com/maniascending/settlers2-sailfish/releases/latest) · [**Deutsche Anleitung**](README.de.md) · [Controls](#controls) · [Troubleshooting](#troubleshooting) · [Build from source](docs/build.md)
 
-![A winter settlement with building sites, names and status visible. The highlighted hammer on the right controls building help.](docs/screenshots/building-sites.png)
+![A settlement with building sites, names and production figures. The square scroll stick sits below the highlighted hammer on the right.](docs/screenshots/building-sites.png)
 
-*Gold 1.51 with building help active. This gameplay screenshot was captured in a desktop SDL test using the port’s touch panels.*
+*Gold 1.51 with building help active. Captured on a Jolla Phone (2026) using the SDL software renderer.*
 
 This community port runs the original DOS game in a modified build of [DOSBox Staging 0.82.2](https://github.com/dosbox-staging/dosbox-staging/releases/tag/v0.82.2). **Bring your own installed copy of [The Settlers II Gold Edition from GOG](https://www.gog.com/en/game/the_settlers_2_gold_edition).** Game files and saves are excluded.
 
 ## Before you start
+
+These instructions cover **v0.1.1-rc.1**. This release candidate fixes taps landing too far right after switching apps and scrolls the map in smaller steps. For the stable release, see the [v0.1.0 guide](https://github.com/maniascending/settlers2-sailfish/blob/v0.1.0/README.md).
 
 - **Test device** — Jolla Phone (2026), Sailfish OS 5.2, ARM64. The game profile targets Gold 1.51. Other phones, the History Edition and the 10th Anniversary remake are untested.
 - **How it plays** — Free play and campaign missions have been played with the port. Touch works on its own. A controller (I use a Razer Kishi V3) is optional. The controller guide on screen (where text is used) is in German.
@@ -19,7 +21,7 @@ This community port runs the original DOS game in a modified build of [DOSBox St
 
 ### 1. Prepare the files on your computer
 
-Get `settlers2-sailfish-0.1.0-aarch64.tar.gz` and `SHA256SUMS` from the [release](https://github.com/maniascending/settlers2-sailfish/releases/tag/v0.1.0). The GitHub source ZIP contains no executable.
+Get `settlers2-sailfish-0.1.1-rc.1-aarch64.tar.gz` and `SHA256SUMS` from the [release](https://github.com/maniascending/settlers2-sailfish/releases/tag/v0.1.1-rc.1). The GitHub source ZIP contains no executable.
 
 Make a **copy** of the whole installed GOG game directory and name the copy `S2`. Put it next to the two downloads. Keep all subdirectories. These are the landmarks to check, including the case of each name.
 
@@ -50,7 +52,7 @@ Run these commands **on the computer** in the directory containing the downloads
 PHONE=defaultuser@192.168.2.15
 ssh "$PHONE" 'mkdir -p ~/settlers2'
 scp -r S2 "$PHONE:settlers2/"
-scp settlers2-sailfish-0.1.0-aarch64.tar.gz SHA256SUMS "$PHONE:settlers2/"
+scp settlers2-sailfish-0.1.1-rc.1-aarch64.tar.gz SHA256SUMS "$PHONE:settlers2/"
 ssh "$PHONE"
 ```
 
@@ -60,20 +62,20 @@ In the **phone shell** opened by the last command, run the following as your reg
 
 ```sh
 cd ~/settlers2
-grep '  settlers2-sailfish-0.1.0-aarch64.tar.gz$' SHA256SUMS | sha256sum -c -
+grep '  settlers2-sailfish-0.1.1-rc.1-aarch64.tar.gz$' SHA256SUMS | sha256sum -c -
 ```
 
 ```sh
-tar -xzf settlers2-sailfish-0.1.0-aarch64.tar.gz
-cd settlers2-sailfish-0.1.0
+tar -xzf settlers2-sailfish-0.1.1-rc.1-aarch64.tar.gz
+cd settlers2-sailfish-0.1.1-rc.1
 sh install.sh --check && sh install.sh
 ```
 
 Open **Settlers II** in the app grid. The first tap can capture the mouse. Start a free game and tap the hammer to reveal building sites. For larger targets, choose **640 × 480** in the game’s main menu. Disable Remote connection once you are done transferring files.
 
-![The Gold Edition title screen with both touch panels and the circular scroll stick on the right.](docs/screenshots/jolla-title.png)
+![The Gold Edition title screen with both touch panels and the square scroll stick on the right.](docs/screenshots/jolla-title.png)
 
-*Captured directly from SDL on a Jolla Phone (2026) during a headless test using the software renderer.*
+*Title screen with the square scroll stick, captured directly from SDL on a Jolla Phone (2026).*
 
 ## Controls
 
@@ -83,7 +85,7 @@ Open **Settlers II** in the app grid. The first tap can capture the mouse. Start
 | Swipe immediately | Drag the map |
 | Hold still for 450 ms, move, release | Aim at half speed, then click |
 | Tap with two fingers | Right-click |
-| Drag the round pad on the right | Scroll continuously. Move further to go faster. Release to stop. |
+| Drag the scroll stick on the right | Scroll continuously. Move further to go faster. Release to stop. |
 
 **Left panel, top to bottom** — Building status, names, zoom, map, messages, headquarters.
 
@@ -95,7 +97,8 @@ Open **Settlers II** in the app grid. The first tap can capture the mouse. Start
 
 | Symptom | What to try |
 | --- | --- |
-| Taps land far from your finger | Close the game, lock Sailfish to Portrait and launch again. For a small consistent offset, try `DOSBOX_TOUCH_OFFSET=0,0` in `~/settlers2/port/dosbox.env`. |
+| Taps land too far right after switching apps | In v0.1.0, close the game and reopen it with Portrait lock on. The release candidate tracks changes to the window size automatically. Keep your existing finger offset. |
+| Near the top, taps land too high | In the release candidate, reduce `DOSBOX_TOUCH_TOP` in `~/settlers2/port/dosbox.env` and restart. The default is 30 pixels. Use 0 to disable the extra correction. |
 | A swipe clicks instead | Start moving before the 450 ms fine-aim delay. Start on open terrain, away from the bottom toolbar. |
 | Buttons are missing or show text | Disconnect the controller. Check that `~/settlers2/port/overlay` contains ten BMP files. |
 | Buttons work but stay dark | Indicators read game state in Gold 1.51. In menus or on an unrecognised version they stay neutral. The hammer then sends a single keypress. |
@@ -106,7 +109,9 @@ Open **Settlers II** in the app grid. The first tap can capture the mouse. Start
 
 ## Updates and saves
 
-Close the game. Back up **`~/settlers2/S2/SAVE/`** to your computer. Copy only the new archive and checksums, then repeat step 3 using the new version. The installer keeps `dosbox.env` and `s2.conf` and moves the previous runtime to `~/settlers2/previous.*/port`. A custom button order stops the update so the artwork and hit areas stay in sync.
+Close the game. Back up **`~/settlers2/S2/SAVE/`** to your computer. Copy only the new archive and checksums, then repeat step 3 using the new version. The installer keeps `dosbox.env` and any edits to `s2.conf`. It moves the previous runtime to `~/settlers2/previous.*/port`. A custom button order stops the update so the artwork and hit areas stay in sync.
+
+The installer changes `cpu_cycles_protected` from 20000 to 40000 only if `s2.conf` still matches the v0.1.0 default exactly. If you have edited that file, you can set `cpu_cycles_protected = 40000` under `[cpu]` yourself for smoother scrolling.
 
 To roll back, close the game, move the current `port` folder aside and move the desired previous `port` back to `~/settlers2/port`. To uninstall, remove `~/.local/share/applications/settlers2-sailfish.desktop` and the runtime and downloaded package folders. **Keep `S2` for your game and saves.**
 

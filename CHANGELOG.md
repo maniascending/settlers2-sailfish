@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.1-rc.1 · 2026-12-24
+
+Release candidate for the Jolla Phone. Short on-device tests covered switching apps, closing a window at the top of the map and scrolling with sound. Longer play sessions are still pending.
+
+- Keep touch targets aligned when Sailfish resizes the logical window on an app switch.
+- Make close boxes near the top edge easier to tap. Adjust the extra correction with `DOSBOX_TOUCH_TOP`.
+- Use a square scroll pad and thumb with rounded corners.
+- Increase the default protected-mode CPU setting from 20,000 to 40,000 cycles for smoother scrolling. Updates preserve customised configurations.
+
 ## 0.1.0 · 2026-12-18
 
 First public build for the Jolla Phone (2026) running Sailfish OS 5.2 on ARM64.

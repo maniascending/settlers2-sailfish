@@ -116,8 +116,10 @@ for (const [side, list] of spec.split("|").entries()) {
       if (key === "pad") {
         while (keys[i + 1] === "pad") ++i;
         const h = Math.floor((i + 1) * HT / keys.length) - y;
-        // The moving thumb is rendered by SDL on top of this disc.
-        shapes.push(`<circle cx="${cx}" cy="${y + h / 2}" r="${Math.min(h, end - x) * 0.45}" fill="#1f1f1f"/>`);
+        // A square centred in the three rows, aligned with the key edges.
+        // SDL draws the moving thumb over the pad.
+        const size = Math.min(end - x, h - 16);
+        shapes.push(`<rect x="${cx-size/2}" y="${y+(h-size)/2}" width="${size}" height="${size}" rx="12" fill="#1f1f1f" stroke="#323232" stroke-width="2"/>`);
         continue;
       }
       const h = Math.floor((i + 1) * HT / keys.length) - y;

@@ -55,6 +55,15 @@ for file in dosbox.env s2.conf; do
         sed "s|@HOME@|$HOME|g" "$file" > "$stage/$file"
     fi
 done
+# Migrate only a byte-for-byte match for the original 0.1.0 template.
+# Preserve any user edits, including a deliberate choice of CPU speed.
+if [ -f "$port/s2.conf" ]; then
+    sed -e "s|@HOME@|$HOME|g" -e 's/^cpu_cycles_protected = 40000$/cpu_cycles_protected = 20000/' s2.conf > "$stage/legacy.conf"
+    if cmp -s "$port/s2.conf" "$stage/legacy.conf"; then
+        sed "s|@HOME@|$HOME|g" s2.conf > "$stage/s2.conf"
+    fi
+    rm -f "$stage/legacy.conf"
+fi
 cp build/dosbox "$stage/dosbox-touch"
 chmod 755 "$stage/dosbox-touch"
 cp build/settlers2-sailfish.png "$stage/"
