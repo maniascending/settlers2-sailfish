@@ -2,8 +2,6 @@
 
 [**ARM64-Vorabversion**](https://github.com/maniascending/settlers2-sailfish/releases/tag/v0.1.1-rc.1) · [Stabile Version](https://github.com/maniascending/settlers2-sailfish/releases/latest) · [English guide](README.md) · [Steuerung](#steuerung) · [Stolpersteine](#stolpersteine) · [Selbst bauen](docs/build.md)
 
-Halte rechts den Hammer gedrückt. Die Bauplätze erscheinen auf der Karte. Tippe mit der linken Hand auf den gewünschten Platz und lass den Hammer wieder los. So bleibt die Karte zwischen zwei Bauaufträgen frei.
-
 ![Siedlung mit Bauplätzen, Gebäudenamen und Produktionszahlen. Rechts unter dem hell hinterlegten Hammer sitzt der quadratische Scrollstick.](docs/screenshots/building-sites.png)
 
 *Gold 1.51 mit aktiver Bauhilfe. Aufgenommen auf dem Jolla Phone (2026) mit dem SDL-Software-Renderer.*
