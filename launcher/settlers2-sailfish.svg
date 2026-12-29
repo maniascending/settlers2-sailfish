@@ -1,13 +1,50 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="172" height="172" viewBox="0 0 172 172">
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="172" height="172" viewBox="0 0 172 172">
   <defs>
-    <linearGradient id="sea" x2="0.35" y2="1">
-      <stop stop-color="#1b6575"/><stop offset="1" stop-color="#0b293e"/>
+    <linearGradient id="fjord" x1="0%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#0989BC"/>
+      <stop offset="100%" stop-color="#173C83"/>
     </linearGradient>
   </defs>
-  <path fill="url(#sea)" d="M86 1h85v85a85 85 0 0 1-85 85H1V86A85 85 0 0 1 86 1"/>
-  <g stroke-linecap="round" stroke-linejoin="round" fill="none">
-    <path d="M35 118L91 62" stroke="#f3aa47" stroke-width="17"/>
-    <path d="M52 56L75 33H101L134 65L111 58L100 69L120 89L100 109Z" fill="#fff5da" stroke="#fff5da" stroke-width="6"/>
-    <path d="M112 123V145 M130 123V145" stroke="#f3aa47" stroke-width="9"/>
+
+  <path fill="url(#fjord)" d="
+    M86 0
+    C158 0 172 14 172 86
+    C172 158 158 172 86 172
+    C14 172 0 158 0 86
+    C0 14 14 0 86 0 Z"/>
+
+  <g transform="translate(103 66) rotate(36)" fill="#FFFFFF">
+    <!-- Hammer head -->
+    <path d="
+      M-54 -20
+      H-45
+      Q-41 -20 -41 -16
+      V-12
+      H-32
+      L-22 -20
+      H4
+      C32 -20 53 -6 59 18
+      Q60 23 55 20
+      C42 12 30 10 20 13
+      L15 20
+      H-18
+      L-30 12
+      H-41
+      V16
+      Q-41 20 -45 20
+      H-54
+      Q-58 20 -58 16
+      V-16
+      Q-58 -20 -54 -20 Z"/>
+
+    <!-- Hammer handle -->
+    <path d="
+      M-12 28
+      H12
+      L15 92
+      Q15 104 3 104
+      H-3
+      Q-15 104 -15 92 Z"/>
   </g>
 </svg>
