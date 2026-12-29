@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Harden the `dosbox.env` parser: only classic variable names are accepted, overlong lines are discarded instead of being torn into two variables.
+- Validate environment values (`DOSBOX_ROTATE`, touch scales, stick parameters, `DOSBOX_TOUCH_DIRECT_WAIT`) and log a warning on invalid values instead of silently misbehaving. Unknown key names in `DOSBOX_TOUCH_BUTTONS` now produce a warning too.
+- Fix a data race on the INT 33h mouse counters between the emulator thread and the GUI thread by using atomics.
+- Reset the gesture tap flag on long presses, and guard pointer clamps against windows that are not measured yet.
+- Pulse sink helper: fixed `PATH` for the child shell, sink name length limit, report `execl` failures, and log the correct PID after the double fork.
+- Move mid-file includes to the top of `sdlmain.cpp`; rename `padl.last_ns` to `last_ms` (it holds milliseconds).
+
 ## 0.1.1-rc.1 · 2026-12-24
 
 Release candidate for the Jolla Phone. Short on-device tests covered switching apps, closing a window at the top of the map and scrolling with sound. Longer play sessions are still pending.

@@ -1,0 +1,440 @@
+diff --git a/src/gui/sdlmain.cpp b/src/gui/sdlmain.cpp
+--- a/src/gui/sdlmain.cpp
++++ b/src/gui/sdlmain.cpp
+@@ -31,11 +31,23 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
++#include <deque>
++#include <map>
++#include <sched.h>
+ #include <signal.h>
+ #include <sys/types.h>
+ #include <tuple>
+ #include <unistd.h>
+ 
++#if defined(__linux__) && defined(__aarch64__)
++// Sampling profiler (Jolla port), see prof_start below.
++#include <csignal>
++#include <fcntl.h>
++#include <sys/syscall.h>
++#include <sys/time.h>
++#include <ucontext.h>
++#endif
++
+ #if C_DEBUG
+ #include <queue>
+ #endif
+@@ -3873,7 +3885,6 @@
+ // distance (DOSBOX_TOUCH_SCALE, default 1), a short tap clicks left where the
+ // pointer is, two fingers dragged hold the right button (scrolling in
+ // Settlers 2, DOSBOX_TOUCH_SCROLL_SCALE, default 0.5).
+-#include <map>
+ struct TouchGestures {
+ 	bool enabled = false;
+ 	float scale = 1.0f, scroll_scale = 0.5f;
+@@ -3928,6 +3939,9 @@
+ 	SDL_GetWindowSize(sdl.window, &w, &h);
+ 	if (rotated()) {
+ 		std::swap(w, h);
++	}
++	if (w <= 0 || h <= 0) {
++		return;  // Window not measured yet: clamp(..., w - 1) would be UB
+ 	}
+ 	touch.ptr_x = std::clamp(touch.ptr_x + dx, 0.0f, static_cast<float>(w - 1));
+ 	touch.ptr_y = std::clamp(touch.ptr_y + dy, 0.0f, static_cast<float>(h - 1));
+@@ -3951,7 +3965,6 @@
+ // pointer lands. DOSBOX_TOUCH_DIRECT_GAIN="gx,gy": game pixels per mickey
+ // (default 1,1). DOSBOX_MOUSE_TRACE=<file>: the guest's INT 33h calls every
+ // 5 s and every jump.
+-#include <deque>
+ void CAPTURE_RequestRawScreenshot();  // capture.cpp, Jolla port
+ enum class DragEdge { None, Press, Release };
+ struct DirectJump {
+@@ -4482,10 +4495,14 @@
+ 			} else {
+ 				touch_centroid(touch.last_x, touch.last_y);  // no jump
+ 			}
+-		} else if (touch.tap && (SDL_GetTicks() - touch.tap_since < 400)) {
++		} else if (touch.tap) {
++			// A long press ends the tap as well, otherwise the flag would
++			// stay set and a later stray FINGERUP could still click.
+ 			touch.tap = false;
+-			MOUSE_EventButton(MouseButtonId::Left, true);
+-			touch_release_at = SDL_GetTicks() + 60;
++			if (SDL_GetTicks() - touch.tap_since < 400) {
++				MOUSE_EventButton(MouseButtonId::Left, true);
++				touch_release_at = SDL_GetTicks() + 60;
++			}
+ 		}
+ 		break;
+ 	default: break;
+@@ -4502,7 +4519,7 @@
+ 	bool enabled = false;
+ 	SDL_GameController* pad = nullptr;
+ 	float speed = 900.0f;
+-	uint64_t last_ns = 0;
++	uint64_t last_ms = 0;  // SDL_GetTicks64, so milliseconds
+ 	float acc_x = 0, acc_y = 0;
+ 	bool scroll_right = false;
+ 	bool b_right = false;
+@@ -4594,6 +4611,12 @@
+ 
+ static bool s2_touch_enabled = false;
+ 
++// 0012 review fixes: the reads happen on the GUI thread while the emulator
++// thread keeps writing to the same guest memory. Deliberately no lock (the
++// emulator must not block): the validation below catches every torn pointer
++// before it is dereferenced; a torn value can at worst light up a side-panel
++// indicator incorrectly for one frame. The reads are memory-safe this way,
++// but not an atomic snapshot.
+ static S2State s2_state()
+ {
+ 	if (!s2_touch_enabled || !MemBase) return {};
+@@ -5002,6 +5025,9 @@
+ 	if (rotated()) {
+ 		std::swap(w, h);
+ 	}
++	if (w <= 0 || h <= 0) {
++		return;  // Window not measured yet: clamp(..., w - 1) would be UB
++	}
+ 	touch.ptr_x = std::clamp(touch.ptr_x + dx, 0.0f, static_cast<float>(w - 1));
+ 	touch.ptr_y = std::clamp(touch.ptr_y + dy, 0.0f, static_cast<float>(h - 1));
+ 	MOUSE_EventMoved(dx, dy, static_cast<int32_t>(touch.ptr_x),
+@@ -5106,8 +5132,8 @@
+ 		return;
+ 	}
+ 	const uint64_t now = SDL_GetTicks64();
+-	const float dt = padl.last_ns ? static_cast<float>(now - padl.last_ns) / 1000.0f : 0.0f;
+-	padl.last_ns = now;
++	const float dt = padl.last_ms ? static_cast<float>(now - padl.last_ms) / 1000.0f : 0.0f;
++	padl.last_ms = now;
+ 	if (dt <= 0.0f || dt > 0.1f) {
+ 		return;
+ 	}
+@@ -5241,7 +5267,7 @@
+ 	padl.view_used = true;
+ 	padl.dpad_dx = padl.dpad_dy = 0;
+ 	padl.acc_x = padl.acc_y = 0;
+-	padl.last_ns = 0;
++	padl.last_ms = 0;
+ }
+ 
+ static bool jolla_input_active = true;
+@@ -6297,13 +6323,7 @@
+ // Sampling profiler for the Jolla port (no perf/gdb on the phone):
+ // DOSBOX_PROFILE=<file> records pc, lr and thread id 1000 times per second
+ // of CPU time (or wall clock with DOSBOX_PROFILE_WALL), written raw
+-// (pc, lr, tid, x8: 4 x 64 bit per sample).
+-#include <csignal>
+-#include <fcntl.h>
+-#include <sys/syscall.h>
+-#include <sys/time.h>
+-#include <ucontext.h>
+-#include <unistd.h>
++// (pc, lr, tid, x8: 4 x 64 bit per sample). The includes are at the top.
+ static int prof_fd = -1;
+ static void prof_handler(int, siginfo_t *, void *ctx)
+ {
+@@ -6342,6 +6362,8 @@
+ // not a script (the home screen matches windows by command line), so the
+ // DOSBOX_* switches the scripts export live in this file instead. Variables
+ // already set in the environment win.
++// 0012 review fixes: only classic variable names, overlong lines are
++// discarded instead of being torn into two variables.
+ static void jolla_load_env()
+ {
+ 	char exe[4096];
+@@ -6361,13 +6383,34 @@
+ 	}
+ 	char line[1024];
+ 	while (fgets(line, sizeof(line), f)) {
++		// If the line does not fit the buffer, discard the rest up to the
++		// newline instead of reading the remainder as its own variable.
++		if (!strchr(line, '\n') && !feof(f)) {
++			int c = 0;
++			while ((c = fgetc(f)) != '\n' && c != EOF) {
++			}
++			continue;
++		}
+ 		line[strcspn(line, "\r\n")] = '\0';
+ 		char* eq = strchr(line, '=');
+ 		if (line[0] == '#' || !eq || eq == line) {
+ 			continue;
+ 		}
+ 		*eq = '\0';
+-		setenv(line, eq + 1, 0);
++		// Only accept [A-Za-z_][A-Za-z0-9_]* as a variable name.
++		const auto namechar = [](const char c) {
++			return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
++			       (c >= '0' && c <= '9') || c == '_';
++		};
++		bool ok = namechar(line[0]) && !(line[0] >= '0' && line[0] <= '9');
++		for (const char* p = line + 1; ok && *p; ++p) {
++			ok = namechar(*p);
++		}
++		if (ok) {
++			setenv(line, eq + 1, 0);
++		} else {
++			fprintf(stderr, "dosbox.env: ignoring invalid variable name '%s'\n", line);
++		}
+ 	}
+ 	fclose(f);
+ }
+@@ -6376,7 +6419,6 @@
+ // four small A55 (0-3) and four big A78 (4-7); audio and timer threads on the
+ // small ones can cause audio dropouts. Call it before
+ // any thread starts: new threads inherit the mask.
+-#include <sched.h>
+ static void jolla_set_cpus()
+ {
+ 	const char* spec = getenv("DOSBOX_CPUS");
+@@ -6633,10 +6675,20 @@
+ 			}
+ 		}
+ 		if (const char* w = getenv("DOSBOX_TOUCH_DIRECT_WAIT")) {
+-			direct.wait_ms = static_cast<uint32_t>(atoi(w));
++			const int v = atoi(w);
++			if (v >= 0 && v <= 1000) {
++				direct.wait_ms = static_cast<uint32_t>(v);
++			} else {
++				LOG_WARNING("DOSBOX_TOUCH_DIRECT_WAIT=%s ignored (allowed: 0..1000)", w);
++			}
+ 		}
+ 		if (const char* f = getenv("DOSBOX_TOUCH_FINE_SCALE")) {
+-			direct.fine_scale = static_cast<float>(atof(f));
++			const float v = static_cast<float>(atof(f));
++			if (v > 0.0f) {
++				direct.fine_scale = v;
++			} else {
++				LOG_WARNING("DOSBOX_TOUCH_FINE_SCALE=%s ignored (must be positive)", f);
++			}
+ 		}
+ 		const char* s2 = getenv("DOSBOX_TOUCH_S2");
+ 		s2_touch_enabled = s2 && !strcmp(s2, "1");
+@@ -6654,6 +6706,9 @@
+ 					const auto k = pad_key_by_name(name);
+ 					if (k != KBD_NONE || name == "pad") {
+ 						tbuttons.keys[side].push_back(k);
++					} else if (!name.empty()) {
++						LOG_WARNING("TOUCH: key name '%s' unknown, ignored",
++						            name.c_str());
+ 					}
+ 					name.clear();
+ 					if (*p == '|') {
+@@ -6676,11 +6731,24 @@
+ 			        stick_rows);
+ 		}
+ 		if (const char* s = getenv("DOSBOX_TOUCH_STICK")) {
+-			sscanf(s, "%f,%f", &tstick.radius, &tstick.speed);
+-			tstick.radius = std::max(tstick.radius, 20.0f);
++			float radius = 0.0f, speed = 0.0f;
++			if (sscanf(s, "%f,%f", &radius, &speed) >= 1 && radius > 0.0f) {
++				tstick.radius = std::max(radius, 20.0f);
++				if (speed > 0.0f) {
++					tstick.speed = speed;
++				}
++			} else {
++				LOG_WARNING("DOSBOX_TOUCH_STICK=%s ignored (format: radius,speed)", s);
++			}
+ 		}
+ 		if (const char* s = getenv("DOSBOX_TOUCH_STICK_AT")) {
+-			sscanf(s, "%f,%f", &tstick.at_x, &tstick.at_y);
++			float ax = 0.0f, ay = 0.0f;
++			if (sscanf(s, "%f,%f", &ax, &ay) == 2) {
++				tstick.at_x = std::clamp(ax, 0.0f, 1.0f);
++				tstick.at_y = std::clamp(ay, 0.0f, 1.0f);
++			} else {
++				LOG_WARNING("DOSBOX_TOUCH_STICK_AT=%s ignored (format: fx,fy)", s);
++			}
+ 		}
+ 		if (const char* s = getenv("DOSBOX_TOUCH_SPACE")) {
+ 			touch_space_window = std::string(s) == "window";
+@@ -6692,11 +6760,21 @@
+ 			direct.trace = fopen(t, "w");
+ 		}
+ 		if (const char* r = getenv("DOSBOX_ROTATE")) {
+-			rotate_deg = atoi(r);
++			const int deg = atoi(r);
++			if (deg == 0 || deg == 90 || deg == 270) {
++				rotate_deg = deg;
++			} else {
++				LOG_WARNING("DOSBOX_ROTATE=%s ignored (allowed: 0, 90, 270)", r);
++			}
+ 		}
+ 		padl.enabled = getenv("DOSBOX_PAD") != nullptr;
+ 		if (const char* sp = getenv("DOSBOX_PAD_SPEED")) {
+-			padl.speed = static_cast<float>(atof(sp));
++			const float v = static_cast<float>(atof(sp));
++			if (v > 0.0f) {
++				padl.speed = v;
++			} else {
++				LOG_WARNING("DOSBOX_PAD_SPEED=%s ignored (must be positive)", sp);
++			}
+ 		}
+ 		// Settlers 2 defaults (the game's own key list, F8): X build help
+ 		// (space), Y map (L), LB names (C), RB status (S), L3 zoom (Z),
+@@ -6713,10 +6791,20 @@
+ 			pad_parse_keys(k);
+ 		}
+ 		if (const char* f = getenv("DOSBOX_TOUCH_SCALE")) {
+-			touch.scale = static_cast<float>(atof(f));
++			const float v = static_cast<float>(atof(f));
++			if (v > 0.0f) {
++				touch.scale = v;
++			} else {
++				LOG_WARNING("DOSBOX_TOUCH_SCALE=%s ignored (must be positive)", f);
++			}
+ 		}
+ 		if (const char* f = getenv("DOSBOX_TOUCH_SCROLL_SCALE")) {
+-			touch.scroll_scale = static_cast<float>(atof(f));
++			const float v = static_cast<float>(atof(f));
++			if (v > 0.0f) {
++				touch.scroll_scale = v;
++			} else {
++				LOG_WARNING("DOSBOX_TOUCH_SCROLL_SCALE=%s ignored (must be positive)", f);
++			}
+ 		}
+ 		if (touch.enabled) {
+ 			SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+diff --git a/src/hardware/mixer.cpp b/src/hardware/mixer.cpp
+--- a/src/hardware/mixer.cpp
++++ b/src/hardware/mixer.cpp
+@@ -22,6 +22,7 @@
+ #include "mixer.h"
+ 
+ #include <algorithm>
++#include <cerrno>
+ #include <cinttypes>
+ #include <cmath>
+ #include <cstdint>
+@@ -2557,6 +2558,9 @@
+ 
+ 	// DOSBOX_AUDIO_STATS: every 2 s, how much the callback asked for, got,
+ 	// and how irregular it was called (Jolla port diagnosis).
++	// Deliberately inside the callback: only this way is the real callback
++	// cadence visible. fprintf can itself cause dropouts here: enable for
++	// diagnosis only, not for continuous operation.
+ 	static const bool stats = getenv("DOSBOX_AUDIO_STATS") != nullptr;
+ 	if (stats) {
+ 		static int calls = 0;
+@@ -2748,17 +2752,23 @@
+ static void jolla_move_to_pulse_sink()
+ {
+ 	const char* sink = getenv("DOSBOX_PULSE_SINK");
+-	if (!sink || !*sink || strchr(sink, '\'')) {
++	// A single quote would break out of the quoting in the script; very long
++	// values would be truncated by snprintf and break the script.
++	if (!sink || !*sink || strchr(sink, '\'') || strlen(sink) > 200) {
+ 		return;
+ 	}
++	const int mypid = static_cast<int>(getpid());
+ 	char script[1024];
++	// Fixed PATH: dosbox.env may set the environment, but must not choose
++	// which pactl/awk/seq/sleep binaries the helper script executes.
+ 	snprintf(script, sizeof(script),
++	         "PATH=/usr/bin:/bin; export PATH; "
+ 	         "for i in $(seq 1 40); do "
+ 	         "ID=$(LC_ALL=C pactl list sink-inputs 2>/dev/null | awk '/^Sink Input #/{id=substr($3,2)} "
+ 	         "/application.process.id = \"%d\"/{print id}'); "
+ 	         "if [ -n \"$ID\" ]; then pactl move-sink-input \"$ID\" '%s'; exit 0; fi; "
+ 	         "sleep 0.25; done; echo no stream for pid %d",
+-	         static_cast<int>(getpid()), sink, static_cast<int>(getpid()));
++	         mypid, sink, mypid);
+ 	const pid_t child = fork();
+ 	if (child == 0) {
+ 		if (fork() == 0) {
+@@ -2769,8 +2779,12 @@
+ 				dup2(log, 2);
+ 			}
+ 			setvbuf(stdout, nullptr, _IONBF, 0);
+-			printf("sink helper for pid %d -> %s\n", static_cast<int>(getppid()), sink);
++			// mypid instead of getppid(): after the double fork the parent
++			// is long gone (reparented to init).
++			printf("sink helper for pid %d -> %s\n", mypid, sink);
+ 			execl("/bin/sh", "sh", "-c", script, static_cast<char*>(nullptr));
++			printf("execl /bin/sh failed: %s\n", strerror(errno));
++			_exit(1);
+ 		}
+ 		_exit(0);
+ 	}
+diff --git a/src/hardware/input/mouseif_dos_driver.cpp b/src/hardware/input/mouseif_dos_driver.cpp
+--- a/src/hardware/input/mouseif_dos_driver.cpp
++++ b/src/hardware/input/mouseif_dos_driver.cpp
+@@ -36,6 +36,8 @@
+ #include "regs.h"
+ #include "string_utils.h"
+ 
++#include <atomic>
++
+ #include "../../ints/int10.h"
+ 
+ CHECK_NARROWING();
+@@ -1338,32 +1340,34 @@
+ }
+ 
+ // Jolla port: count the guest's INT 33h calls and mouse reads.
+-static uint32_t trace_calls[0x40] = {};
+-static uint32_t trace_callbacks   = 0;
+-static uint32_t read_count        = 0;
++// Atomics (0012): the emulator thread counts, the GUI thread reads in
++// direct_tick(); without atomics this would be a data race (UB).
++static std::atomic<uint32_t> trace_calls[0x40] = {};
++static std::atomic<uint32_t> trace_callbacks {0};
++static std::atomic<uint32_t> read_count {0};
+ 
+ uint32_t MOUSEDOS_GetReadCount()
+ {
+-	return read_count;
++	return read_count.load(std::memory_order_relaxed);
+ }
+ 
+ std::string MOUSEDOS_TraceReport()
+ {
+ 	std::string s = "calls";
+ 	for (int i = 0; i < 0x40; ++i) {
+-		if (trace_calls[i]) {
+-			s += " " + format_str("%02x:%u", i, trace_calls[i]);
+-			trace_calls[i] = 0;
++		const auto n = trace_calls[i].exchange(0, std::memory_order_relaxed);
++		if (n) {
++			s += " " + format_str("%02x:%u", i, n);
+ 		}
+ 	}
++	const auto cb = trace_callbacks.exchange(0, std::memory_order_relaxed);
+ 	s += format_str(" cb:%u | pos %.1f,%.1f range %d..%d,%d..%d"
+ 	                " px/mickey %.3f,%.3f sens %.3f,%.3f relative %d",
+-	                trace_callbacks, pos_x, pos_y, state.minpos_x,
++	                cb, pos_x, pos_y, state.minpos_x,
+ 	                state.maxpos_x, state.minpos_y, state.maxpos_y,
+ 	                state.pixels_per_mickey_x, state.pixels_per_mickey_y,
+ 	                state.sensitivity_coeff_x, state.sensitivity_coeff_y,
+ 	                use_relative ? 1 : 0);
+-	trace_callbacks = 0;
+ 	return s;
+ }
+ 
+@@ -1372,10 +1376,10 @@
+ 	using namespace bit::literals;
+ 
+ 	if (reg_ax < 0x40) {
+-		++trace_calls[reg_ax];
++		trace_calls[reg_ax].fetch_add(1, std::memory_order_relaxed);
+ 	}
+ 	if (reg_ax == 0x03 || reg_ax == 0x0b || reg_ax == 0x27) {
+-		++read_count;
++		read_count.fetch_add(1, std::memory_order_relaxed);
+ 	}
+ 
+ 	switch (reg_ax) {
+@@ -2010,8 +2014,8 @@
+ void MOUSEDOS_DoCallback(const uint8_t mask)
+ {
+ 	mouse_shared.dos_cb_running = true;
+-	++trace_callbacks;
+-	++read_count;
++	trace_callbacks.fetch_add(1, std::memory_order_relaxed);
++	read_count.fetch_add(1, std::memory_order_relaxed);
+ 	const bool mouse_moved = mask & static_cast<uint8_t>(MouseEventId::MouseHasMoved);
+ 	const bool wheel_moved = mask & static_cast<uint8_t>(MouseEventId::WheelHasMoved);
+ 
