@@ -107,6 +107,24 @@ Open **Settlers II** in the app grid. The first tap can capture the mouse. Start
 | Choppy audio | Check `pactl list short sinks`. The port requests `sink.fast` on the Jolla. If unavailable, remove the `DOSBOX_PULSE_SINK` line and try a larger `prebuffer` in `s2.conf`, e.g. 120 ms. This adds latency. |
 | Nothing opens | In the phone terminal run `~/settlers2/port/dosbox-touch --version`. Check the [runtime requirements](docs/build.md) if it reports a missing library. |
 
+## Calibration and customization
+
+Edit `~/settlers2/port/dosbox.env` on the phone and restart the game. The installer preserves this file across updates. For a one-off test, exported variables take precedence, e.g. `DOSBOX_TOUCH_TOP=0 ~/settlers2/port/dosbox-touch -conf ~/settlers2/port/s2.conf`.
+
+- `DOSBOX_TOUCH_OFFSET` – finger offset in landscape screen pixels, horizontal and vertical. The reported touch point sits about 1 mm below and slightly left of the aimed spot; the default `8,-16` compensates for that. Adjust if taps land consistently off in one direction.
+- `DOSBOX_TOUCH_TOP` – extra upward correction for one-finger taps near the top edge of the game area, 0–64 pixels, default 30. The fingertip covers the top bevel there, so the correction helps hit small close boxes. It can also feel like taps near the top must be placed lower than the target; lower the value (or set 0) if that bothers you.
+- `DOSBOX_MOUSE_TRACE` – set to a file path to log every pointer jump with target coordinates and take a raw screenshot per jump into `~/settlers2/captures`. Useful when reporting a tap offset: it gives exact pixel numbers.
+
+### Custom icon
+
+The launcher icon is `~/settlers2/port/settlers2-sailfish.png` (172×172). Replace it with your own PNG of the same size and restart the home screen to see it:
+
+```sh
+systemctl --user restart lipstick
+```
+
+Updates replace the icon with the release artwork; copy your own file back after updating.
+
 ## Updates and saves
 
 Close the game. Back up **`~/settlers2/S2/SAVE/`** to your computer. Copy only the new archive and checksums, then repeat step 3 using the new version. The installer keeps `dosbox.env` and any edits to `s2.conf`. It moves the previous runtime to `~/settlers2/previous.*/port`. A custom button order stops the update so the artwork and hit areas stay in sync.

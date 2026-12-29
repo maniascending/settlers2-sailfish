@@ -109,6 +109,24 @@ sh install.sh --check && sh install.sh
 | Ton stockt | Mit `pactl list short sinks` nach `sink.fast` suchen. Fehlt der Ausgang, die Zeile `DOSBOX_PULSE_SINK` entfernen und in `s2.conf` etwa `prebuffer = 120` probieren. Das verzögert den Ton. |
 | Das Spiel startet nicht | Im Telefonterminal `~/settlers2/port/dosbox-touch --version` aufrufen. Bei fehlenden Bibliotheken die [Systemvoraussetzungen](docs/build.md) prüfen. |
 
+## Kalibrierung und Anpassung
+
+Bearbeite `~/settlers2/port/dosbox.env` auf dem Telefon und starte das Spiel neu. Der Installer erhält diese Datei bei Updates. Für einen einmaligen Test haben exportierte Variablen Vorrang, z. B. `DOSBOX_TOUCH_TOP=0 ~/settlers2/port/dosbox-touch -conf ~/settlers2/port/s2.conf`.
+
+- `DOSBOX_TOUCH_OFFSET` – Finger-Versatz in Bildschirmpixeln quer, horizontal und vertikal. Der gemeldete Berührungspunkt liegt etwa 1 mm unter und leicht links der Zielstelle; der Standard `8,-16` gleicht das aus. Bei konstant versetzten Tipps in eine Richtung hier nachjustieren.
+- `DOSBOX_TOUCH_TOP` – zusätzliche Korrektur nach oben für Ein-Finger-Tipps nahe der oberen Spielkante, 0–64 Pixel, Standard 30. Die Fingerspitze verdeckt dort die Kante, deshalb hilft die Korrektur beim Treffen kleiner Schließfelder. Sie kann sich aber auch so anfühlen, als müsste man oben tiefer tippen als das Ziel liegt; dann Wert senken (oder 0 setzen).
+- `DOSBOX_MOUSE_TRACE` – auf einen Dateipfad gesetzt, protokolliert jeden Zeigersprung mit Zielkoordinaten und schießt pro Sprung ein Rohbild nach `~/settlers2/captures`. Hilfreich bei Meldungen zu Tipp-Versatz: liefert genaue Pixelzahlen.
+
+### Eigenes Icon
+
+Das Starter-Icon ist `~/settlers2/port/settlers2-sailfish.png` (172×172). Ersetze es durch ein eigenes PNG gleicher Größe und starte die Oberfläche neu:
+
+```sh
+systemctl --user restart lipstick
+```
+
+Updates überschreiben das Icon mit dem Release-Artwork; nach einem Update eigene Datei zurückkopieren.
+
 ## Updates und Spielstände
 
 Beende das Spiel. Sichere **`~/settlers2/S2/SAVE/`** auf dem Rechner. Übertrage nur das neue Archiv und die Prüfsummen und wiederhole Schritt 3 mit der neuen Versionsnummer. Der Installer übernimmt `dosbox.env` und alle eigenen Änderungen an `s2.conf`. Eine eigene Tastenreihenfolge stoppt das Update, damit Symbole und Druckflächen zusammenpassen.
