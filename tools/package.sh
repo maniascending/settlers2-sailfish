@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 root=$PWD
-version=0.1.1-rc.1
+version=0.1.1-rc.2
 name=settlers2-sailfish-$version
 stage=$(mktemp -d /tmp/settlers2-package.XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT

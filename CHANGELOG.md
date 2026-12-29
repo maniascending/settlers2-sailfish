@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1-rc.2 · 2026-12-29
 
 - Harden the `dosbox.env` parser: only classic variable names are accepted, overlong lines are discarded instead of being torn into two variables.
 - Validate environment values (`DOSBOX_ROTATE`, touch scales, stick parameters, `DOSBOX_TOUCH_DIRECT_WAIT`) and log a warning on invalid values instead of silently misbehaving. Unknown key names in `DOSBOX_TOUCH_BUTTONS` now produce a warning too.

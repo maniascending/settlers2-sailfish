@@ -1,6 +1,6 @@
 # The Settlers II Gold on Sailfish OS
 
-[**ARM64 release candidate**](https://github.com/maniascending/settlers2-sailfish/releases/tag/v0.1.1-rc.1) · [Stable release](https://github.com/maniascending/settlers2-sailfish/releases/latest) · [**Deutsche Anleitung**](README.de.md) · [Controls](#controls) · [Troubleshooting](#troubleshooting) · [Build from source](docs/build.md)
+[**ARM64 release candidate**](https://github.com/maniascending/settlers2-sailfish/releases/tag/v0.1.1-rc.2) · [Stable release](https://github.com/maniascending/settlers2-sailfish/releases/latest) · [**Deutsche Anleitung**](README.de.md) · [Controls](#controls) · [Troubleshooting](#troubleshooting) · [Build from source](docs/build.md)
 
 ![A settlement with building sites, names and production figures. The square scroll stick sits below the highlighted hammer on the right.](docs/screenshots/building-sites.png)
 
@@ -10,7 +10,7 @@ This community port runs the original DOS game in a modified build of [DOSBox St
 
 ## Before you start
 
-These instructions cover **v0.1.1-rc.1**. This release candidate fixes taps landing too far right after switching apps and scrolls the map in smaller steps. For the stable release, see the [v0.1.0 guide](https://github.com/maniascending/settlers2-sailfish/blob/v0.1.0/README.md).
+These instructions cover **v0.1.1-rc.2**. This release candidate hardens the configuration parser and input handling, fixes a data race in the mouse counters, and warns about invalid environment values. For the stable release, see the [v0.1.0 guide](https://github.com/maniascending/settlers2-sailfish/blob/v0.1.0/README.md).
 
 - **Test device** — Jolla Phone (2026), Sailfish OS 5.2, ARM64. The game profile targets Gold 1.51. Other phones, the History Edition and the 10th Anniversary remake are untested.
 - **How it plays** — Free play and campaign missions have been played with the port. Touch works on its own. A controller (I use a Razer Kishi V3) is optional. The controller guide on screen (where text is used) is in German.
@@ -21,7 +21,7 @@ These instructions cover **v0.1.1-rc.1**. This release candidate fixes taps land
 
 ### 1. Prepare the files on your computer
 
-Get `settlers2-sailfish-0.1.1-rc.1-aarch64.tar.gz` and `SHA256SUMS` from the [release](https://github.com/maniascending/settlers2-sailfish/releases/tag/v0.1.1-rc.1). The GitHub source ZIP contains no executable.
+Get `settlers2-sailfish-0.1.1-rc.2-aarch64.tar.gz` and `SHA256SUMS` from the [release](https://github.com/maniascending/settlers2-sailfish/releases/tag/v0.1.1-rc.2). The GitHub source ZIP contains no executable.
 
 Make a **copy** of the whole installed GOG game directory and name the copy `S2`. Put it next to the two downloads. Keep all subdirectories. These are the landmarks to check, including the case of each name.
 
@@ -52,7 +52,7 @@ Run these commands **on the computer** in the directory containing the downloads
 PHONE=defaultuser@192.168.2.15
 ssh "$PHONE" 'mkdir -p ~/settlers2'
 scp -r S2 "$PHONE:settlers2/"
-scp settlers2-sailfish-0.1.1-rc.1-aarch64.tar.gz SHA256SUMS "$PHONE:settlers2/"
+scp settlers2-sailfish-0.1.1-rc.2-aarch64.tar.gz SHA256SUMS "$PHONE:settlers2/"
 ssh "$PHONE"
 ```
 
@@ -62,12 +62,12 @@ In the **phone shell** opened by the last command, run the following as your reg
 
 ```sh
 cd ~/settlers2
-grep '  settlers2-sailfish-0.1.1-rc.1-aarch64.tar.gz$' SHA256SUMS | sha256sum -c -
+grep '  settlers2-sailfish-0.1.1-rc.2-aarch64.tar.gz$' SHA256SUMS | sha256sum -c -
 ```
 
 ```sh
-tar -xzf settlers2-sailfish-0.1.1-rc.1-aarch64.tar.gz
-cd settlers2-sailfish-0.1.1-rc.1
+tar -xzf settlers2-sailfish-0.1.1-rc.2-aarch64.tar.gz
+cd settlers2-sailfish-0.1.1-rc.2
 sh install.sh --check && sh install.sh
 ```
 
