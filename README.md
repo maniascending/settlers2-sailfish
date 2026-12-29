@@ -125,6 +125,8 @@ systemctl --user restart lipstick
 
 Updates replace the icon with the release artwork; copy your own file back after updating.
 
+See [docs/layout.md](docs/layout.md) for the one-folder-per-game layout convention (`~/games/<game>/` with its own copy of the DOSBox distribution), which keeps multiple games from colliding.
+
 ## Updates and saves
 
 Close the game. Back up **`~/settlers2/S2/SAVE/`** to your computer. Copy only the new archive and checksums, then repeat step 3 using the new version. The installer keeps `dosbox.env` and any edits to `s2.conf`. It moves the previous runtime to `~/settlers2/previous.*/port`. A custom button order stops the update so the artwork and hit areas stay in sync.

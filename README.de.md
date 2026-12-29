@@ -127,6 +127,8 @@ systemctl --user restart lipstick
 
 Updates überschreiben das Icon mit dem Release-Artwork; nach einem Update eigene Datei zurückkopieren.
 
+Siehe [docs/layout.md](docs/layout.md) für das Ordner-Muster „ein Ordner pro Spiel“ (`~/games/<spiel>/` mit eigener Kopie der DOSBox-Distribution), damit sich mehrere Spiele nie in die Quere kommen.
+
 ## Updates und Spielstände
 
 Beende das Spiel. Sichere **`~/settlers2/S2/SAVE/`** auf dem Rechner. Übertrage nur das neue Archiv und die Prüfsummen und wiederhole Schritt 3 mit der neuen Versionsnummer. Der Installer übernimmt `dosbox.env` und alle eigenen Änderungen an `s2.conf`. Eine eigene Tastenreihenfolge stoppt das Update, damit Symbole und Druckflächen zusammenpassen.
