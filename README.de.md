@@ -1,6 +1,6 @@
 # Die Siedler II Gold auf Sailfish OS
 
-[**ARM64-Vorabversion**](https://github.com/maniascending/settlers2-sailfish/releases/tag/v0.1.1-rc.2) · [Stabile Version](https://github.com/maniascending/settlers2-sailfish/releases/latest) · [English guide](README.md) · [Steuerung](#steuerung) · [Stolpersteine](#stolpersteine) · [Selbst bauen](docs/build.md)
+[**ARM64-Vorabversion**](https://github.com/maniascending/settlers2-sailfish/releases/tag/v0.1.1-rc.3) · [Stabile Version](https://github.com/maniascending/settlers2-sailfish/releases/latest) · [English guide](README.md) · [Steuerung](#steuerung) · [Stolpersteine](#stolpersteine) · [Selbst bauen](docs/build.md)
 
 ![Siedlung mit Bauplätzen, Gebäudenamen und Produktionszahlen. Rechts unter dem hell hinterlegten Hammer sitzt der quadratische Scrollstick.](docs/screenshots/building-sites.png)
 
@@ -10,7 +10,7 @@ Der Port bringt die DOS-Fassung von **Die Siedler II Gold** mit einer angepasste
 
 ## Vor dem Start
 
-Diese Anleitung gilt für **v0.1.1-rc.2**. Die Vorabversion härtet den Konfigurationsparser und die Eingabeverarbeitung, behebt ein Datenrennen bei den Maus-Zählern und warnt bei ungültigen Umgebungswerten. Für die stabile Version gibt es eine [eigene Anleitung](https://github.com/maniascending/settlers2-sailfish/blob/v0.1.0/README.de.md).
+Diese Anleitung gilt für **v0.1.1-rc.3**. Die Vorabversion installiert nach `~/games/settlers2/` gemäß dem Ordner-Muster „ein Ordner pro Spiel“ (siehe docs/layout.md) und enthält die Review-Fixes aus rc.2. Für die stabile Version gibt es eine [eigene Anleitung](https://github.com/maniascending/settlers2-sailfish/blob/v0.1.0/README.de.md).
 
 - **Gerät** — Jolla Phone (2026) mit Sailfish OS 5.2 und ARM64. Die Leisten sind auf Gold 1.51 abgestimmt. Andere Geräte, die History Edition und die Neuauflage zum zehnten Jubiläum sind ungeprüft.
 - **Spielerfahrung** — Freies Spiel und mehrere Kampagnenmissionen liefen auf dem Jolla. Mit Touch allein kannst du spielen. Ein Razer Kishi V3 funktioniert ebenfalls.
@@ -21,7 +21,7 @@ Diese Anleitung gilt für **v0.1.1-rc.2**. Die Vorabversion härtet den Konfigur
 
 ### 1. Dateien am Rechner vorbereiten
 
-Lade aus dem [Release](https://github.com/maniascending/settlers2-sailfish/releases/tag/v0.1.1-rc.2) die Dateien `settlers2-sailfish-0.1.1-rc.2-aarch64.tar.gz` und `SHA256SUMS`. Die automatisch erzeugte Quellcode-ZIP enthält kein ausführbares Programm.
+Lade aus dem [Release](https://github.com/maniascending/settlers2-sailfish/releases/tag/v0.1.1-rc.3) die Dateien `settlers2-sailfish-0.1.1-rc.3-aarch64.tar.gz` und `SHA256SUMS`. Die automatisch erzeugte Quellcode-ZIP enthält kein ausführbares Programm.
 
 Kopiere den **gesamten installierten GOG-Spielordner** neben die beiden Downloads. Nenne die Kopie `S2`. Der GOG-Installer allein reicht nicht. Prüfe vor dem Übertragen diese Namen samt Groß- und Kleinschreibung. Behalte auch alle weiteren Dateien und Unterordner.
 
@@ -52,7 +52,7 @@ Aktiviere auf dem entsperrten Telefon [Entwicklermodus und Fernverbindung](https
 PHONE=defaultuser@192.168.2.15
 ssh "$PHONE" 'mkdir -p ~/games/settlers2'
 scp -r S2 "$PHONE:games/settlers2/"
-scp settlers2-sailfish-0.1.1-rc.2-aarch64.tar.gz SHA256SUMS "$PHONE:games/settlers2/"
+scp settlers2-sailfish-0.1.1-rc.3-aarch64.tar.gz SHA256SUMS "$PHONE:games/settlers2/"
 ssh "$PHONE"
 ```
 
@@ -62,14 +62,14 @@ Nach dem letzten Befehl arbeitest du **auf dem Jolla**. Prüfe das Archiv mit de
 
 ```sh
 cd ~/games/settlers2
-grep '  settlers2-sailfish-0.1.1-rc.2-aarch64.tar.gz$' SHA256SUMS | sha256sum -c -
+grep '  settlers2-sailfish-0.1.1-rc.3-aarch64.tar.gz$' SHA256SUMS | sha256sum -c -
 ```
 
 Erst wenn die Prüfung `OK` meldet, entpackst und installierst du das Paket.
 
 ```sh
-tar -xzf settlers2-sailfish-0.1.1-rc.2-aarch64.tar.gz
-cd settlers2-sailfish-0.1.1-rc.2
+tar -xzf settlers2-sailfish-0.1.1-rc.3-aarch64.tar.gz
+cd settlers2-sailfish-0.1.1-rc.3
 sh install.sh --check && sh install.sh
 cd ~ && rm -rf ~/games/settlers2/settlers2-sailfish-* ~/games/settlers2/*.tar.gz ~/games/settlers2/SHA256SUMS
 ```
