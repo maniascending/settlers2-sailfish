@@ -35,11 +35,13 @@ Each game gets its own desktop file with a unique name, for example
 `Exec` and `Icon` paths into that game's folder. Unique file names and
 unique paths mean launchers never collide either.
 
-## Migrating an existing install
+## Migrating from the legacy ~/settlers2 layout
 
-Current releases install to `~/settlers2/` with `port/` and the game data
-inside. Moving to the convention above only requires moving the folder and
-rewriting the absolute paths, because the internal structure stays identical:
+Releases up to v0.1.1-rc.2 installed to `~/settlers2/` with `port/` and the
+game data inside. Current releases default to `~/games/<game>/` as shown
+above. Moving a legacy install only requires moving the folder and
+rewriting the absolute paths, because the internal structure stays
+identical:
 
 ```sh
 mkdir -p ~/games

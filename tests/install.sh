@@ -5,8 +5,8 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d /tmp/settlers2-test.XXXXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 export HOME=$tmp/player
-game=$HOME/settlers2/S2
-port=$HOME/settlers2/port
+game=$HOME/games/settlers2/S2
+port=$HOME/games/settlers2/port
 pkg=$tmp/package
 app=$HOME/.local/share/applications/settlers2-sailfish.desktop
 mkdir -p "$pkg/launcher" "$pkg/build/overlay" "$pkg/build/resources/mapping"
@@ -52,7 +52,7 @@ sed 's/^cpu_cycles_protected = 40000$/cpu_cycles_protected = 20000/' "$port/s2.c
 cp "$tmp/old" "$port/s2.conf"
 sh install.sh
 grep -Fx 'cpu_cycles_protected = 40000' "$port/s2.conf"
-cmp "$tmp/old" "$HOME"/settlers2/previous.*/port/s2.conf
+cmp "$tmp/old" "$HOME"/games/settlers2/previous.*/port/s2.conf
 cp "$tmp/old" "$port/s2.conf"
 sed 's/^DOSBOX_TOUCH_OFFSET=.*/DOSBOX_TOUCH_OFFSET=0,0/' "$port/dosbox.env" > "$tmp/custom"
 cp "$tmp/custom" "$port/dosbox.env"
@@ -64,7 +64,7 @@ cmp "$port/dosbox.env" "$tmp/custom"
 grep -Fx '# custom' "$port/s2.conf"
 grep -Fx 'cpu_cycles_protected = 20000' "$port/s2.conf"
 grep -Fx updated "$port/dosbox-touch"
-grep -Fx fixture "$HOME"/settlers2/previous.*/port/dosbox-touch
+grep -Fx fixture "$HOME"/games/settlers2/previous.*/port/dosbox-touch
 grep -Fx 'DRIVER OTHER.MDI' "$game/DRIVERS/MDI.INI"
 cmp "$game/DRIVERS/MDI.INI.mt32" "$tmp/original"
 mv build/overlay/right-touch-active.bmp "$tmp/active"

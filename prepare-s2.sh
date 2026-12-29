@@ -1,7 +1,7 @@
 #!/bin/sh
 # Einmal pro frischer GOG-Spielkopie, auf dem Mac oder auf dem Telefon.
 set -eu
-game=${1:-"$HOME/settlers2/S2"}
+game=${1:-"$HOME/games/settlers2/S2"}
 cd "$game/DRIVERS"
 if ! test -r MDI.INI; then echo "Missing DRIVERS/MDI.INI." >&2; exit 1; fi
 # Nur den MT-32-Treiber ersetzen. Andere Musikeinstellungen gehören dem Spieler.

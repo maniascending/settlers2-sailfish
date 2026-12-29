@@ -46,13 +46,13 @@ Die kleine Datei `SETTLERS2.ins` verweist auf das große CD-Abbild `SETTLERS2.go
 
 Aktiviere auf dem entsperrten Telefon [Entwicklermodus und Fernverbindung](https://docs.sailfishos.org/Support/Help_Articles/Enabling_Developer_Mode/). Setze das SSH-Passwort. Schließe das Jolla per USB im Entwicklermodus an oder verwende ein vertrautes WLAN. Jolla beschreibt die Verbindung für [Linux](https://docs.sailfishos.org/Support/Help_Articles/SSH_and_SCP/SSH_and_SCP_Linux/), [macOS](https://docs.sailfishos.org/Support/Help_Articles/SSH_and_SCP/SSH_and_SCP_Mac/) und [Windows](https://docs.sailfishos.org/Support/Help_Articles/SSH_and_SCP/SSH_and_SCP_Windows/).
 
-Öffne **am Rechner** ein Terminal im Ordner mit den Downloads und `S2`. Das Beispiel verwendet eine POSIX-Shell und die USB-Adresse. Passe den Benutzernamen an und nimm im WLAN die Adresse aus den Entwicklerwerkzeugen. Wenn `~/settlers2/S2` auf dem Telefon bereits existiert, lies zuerst [Updates und Spielstände](#updates-und-spielstände).
+Öffne **am Rechner** ein Terminal im Ordner mit den Downloads und `S2`. Das Beispiel verwendet eine POSIX-Shell und die USB-Adresse. Passe den Benutzernamen an und nimm im WLAN die Adresse aus den Entwicklerwerkzeugen. Wenn `~/games/settlers2/S2` auf dem Telefon bereits existiert, lies zuerst [Updates und Spielstände](#updates-und-spielstände).
 
 ```sh
 PHONE=defaultuser@192.168.2.15
-ssh "$PHONE" 'mkdir -p ~/settlers2'
-scp -r S2 "$PHONE:settlers2/"
-scp settlers2-sailfish-0.1.1-rc.2-aarch64.tar.gz SHA256SUMS "$PHONE:settlers2/"
+ssh "$PHONE" 'mkdir -p ~/games/settlers2'
+scp -r S2 "$PHONE:games/settlers2/"
+scp settlers2-sailfish-0.1.1-rc.2-aarch64.tar.gz SHA256SUMS "$PHONE:games/settlers2/"
 ssh "$PHONE"
 ```
 
@@ -61,7 +61,7 @@ ssh "$PHONE"
 Nach dem letzten Befehl arbeitest du **auf dem Jolla**. Prüfe das Archiv mit deinem normalen Benutzerkonto.
 
 ```sh
-cd ~/settlers2
+cd ~/games/settlers2
 grep '  settlers2-sailfish-0.1.1-rc.2-aarch64.tar.gz$' SHA256SUMS | sha256sum -c -
 ```
 
@@ -71,6 +71,7 @@ Erst wenn die Prüfung `OK` meldet, entpackst und installierst du das Paket.
 tar -xzf settlers2-sailfish-0.1.1-rc.2-aarch64.tar.gz
 cd settlers2-sailfish-0.1.1-rc.2
 sh install.sh --check && sh install.sh
+cd ~ && rm -rf ~/games/settlers2/settlers2-sailfish-* ~/games/settlers2/*.tar.gz ~/games/settlers2/SHA256SUMS
 ```
 
 Öffne **Siedler II** im App-Raster. Der erste Tipp kann den Mauszeiger einfangen. Starte ein freies Spiel und tippe rechts auf den Hammer. Wenn die Menüs zu klein sind, wähle im Hauptmenü des Spiels **640 × 480**. Schalte die Fernverbindung nach der Übertragung wieder aus.
@@ -100,26 +101,26 @@ sh install.sh --check && sh install.sh
 | Problem | Abhilfe |
 | --- | --- |
 | Nach einem App-Wechsel liegt der Zeiger zu weit rechts | In v0.1.0 das Spiel schließen, Hochformat fest einstellen und neu starten. Die Vorabversion berücksichtigt die geänderte Fenstergröße automatisch. Lass deine Kalibrierung unverändert. |
-| Tipps am oberen Rand landen zu hoch | In der Vorabversion den Wert `DOSBOX_TOUCH_TOP` in `~/settlers2/port/dosbox.env` verkleinern und das Spiel neu starten. Voreingestellt sind 30 Pixel. Mit 0 schaltest du die zusätzliche Korrektur aus. |
+| Tipps am oberen Rand landen zu hoch | In der Vorabversion den Wert `DOSBOX_TOUCH_TOP` in `~/games/settlers2/port/dosbox.env` verkleinern und das Spiel neu starten. Voreingestellt sind 30 Pixel. Mit 0 schaltest du die zusätzliche Korrektur aus. |
 | Wischen löst einen Klick aus | Innerhalb der ersten 450 ms losziehen. Auf freier Karte beginnen, außerhalb der unteren Symbolleiste. |
-| Die Randtasten fehlen oder zeigen Text | Controller abziehen. Unter `~/settlers2/port/overlay` müssen zehn BMP-Dateien liegen. |
+| Die Randtasten fehlen oder zeigen Text | Controller abziehen. Unter `~/games/settlers2/port/overlay` müssen zehn BMP-Dateien liegen. |
 | Die Tasten leuchten nicht | Der Port liest die Schaltzustände aus dem emulierten Speicher von Gold 1.51. In Menüs und bei unbekannter Version bleiben die Anzeigen neutral. Der Hammer sendet dann einen einzelnen Tastendruck. |
 | Dateien oder CD fehlen | Im entpackten Paket `sh install.sh --check` ausführen. Auf doppelte Verzeichnisse wie `S2/S2`, die Schreibweise und die vollständige Übertragung der CD-Dateien achten. |
 | Geräusche funktionieren, Musik fehlt | Der Installer stellt die Spielkopie von MT-32 auf OPL3 um und sichert `DRIVERS/MDI.INI.mt32`. Prüfe `OPL3.MDI`. Nach einem Austausch der Spieldaten den Installer erneut ausführen. |
 | Ton stockt | Mit `pactl list short sinks` nach `sink.fast` suchen. Fehlt der Ausgang, die Zeile `DOSBOX_PULSE_SINK` entfernen und in `s2.conf` etwa `prebuffer = 120` probieren. Das verzögert den Ton. |
-| Das Spiel startet nicht | Im Telefonterminal `~/settlers2/port/dosbox-touch --version` aufrufen. Bei fehlenden Bibliotheken die [Systemvoraussetzungen](docs/build.md) prüfen. |
+| Das Spiel startet nicht | Im Telefonterminal `~/games/settlers2/port/dosbox-touch --version` aufrufen. Bei fehlenden Bibliotheken die [Systemvoraussetzungen](docs/build.md) prüfen. |
 
 ## Kalibrierung und Anpassung
 
-Bearbeite `~/settlers2/port/dosbox.env` auf dem Telefon und starte das Spiel neu. Der Installer erhält diese Datei bei Updates. Für einen einmaligen Test haben exportierte Variablen Vorrang, z. B. `DOSBOX_TOUCH_TOP=0 ~/settlers2/port/dosbox-touch -conf ~/settlers2/port/s2.conf`.
+Bearbeite `~/games/settlers2/port/dosbox.env` auf dem Telefon und starte das Spiel neu. Der Installer erhält diese Datei bei Updates. Für einen einmaligen Test haben exportierte Variablen Vorrang, z. B. `DOSBOX_TOUCH_TOP=0 ~/games/settlers2/port/dosbox-touch -conf ~/games/settlers2/port/s2.conf`.
 
 - `DOSBOX_TOUCH_OFFSET` – Finger-Versatz in Bildschirmpixeln quer, horizontal und vertikal. Der gemeldete Berührungspunkt liegt etwa 1 mm unter und leicht links der Zielstelle; der Standard `8,-16` gleicht das aus. Bei konstant versetzten Tipps in eine Richtung hier nachjustieren.
 - `DOSBOX_TOUCH_TOP` – zusätzliche Korrektur nach oben für Ein-Finger-Tipps nahe der oberen Spielkante, 0–64 Pixel, Standard 30. Die Fingerspitze verdeckt dort die Kante, deshalb hilft die Korrektur beim Treffen kleiner Schließfelder. Sie kann sich aber auch so anfühlen, als müsste man oben tiefer tippen als das Ziel liegt; dann Wert senken (oder 0 setzen).
-- `DOSBOX_MOUSE_TRACE` – auf einen Dateipfad gesetzt, protokolliert jeden Zeigersprung mit Zielkoordinaten und schießt pro Sprung ein Rohbild nach `~/settlers2/captures`. Hilfreich bei Meldungen zu Tipp-Versatz: liefert genaue Pixelzahlen.
+- `DOSBOX_MOUSE_TRACE` – auf einen Dateipfad gesetzt, protokolliert jeden Zeigersprung mit Zielkoordinaten und schießt pro Sprung ein Rohbild nach `~/games/settlers2/captures`. Hilfreich bei Meldungen zu Tipp-Versatz: liefert genaue Pixelzahlen.
 
 ### Eigenes Icon
 
-Das Starter-Icon ist `~/settlers2/port/settlers2-sailfish.png` (172×172). Ersetze es durch ein eigenes PNG gleicher Größe und starte die Oberfläche neu:
+Das Starter-Icon ist `~/games/settlers2/port/settlers2-sailfish.png` (172×172). Ersetze es durch ein eigenes PNG gleicher Größe und starte die Oberfläche neu:
 
 ```sh
 systemctl --user restart lipstick
@@ -131,11 +132,11 @@ Siehe [docs/layout.md](docs/layout.md) für das Ordner-Muster „ein Ordner pro 
 
 ## Updates und Spielstände
 
-Beende das Spiel. Sichere **`~/settlers2/S2/SAVE/`** auf dem Rechner. Übertrage nur das neue Archiv und die Prüfsummen und wiederhole Schritt 3 mit der neuen Versionsnummer. Der Installer übernimmt `dosbox.env` und alle eigenen Änderungen an `s2.conf`. Eine eigene Tastenreihenfolge stoppt das Update, damit Symbole und Druckflächen zusammenpassen.
+Beende das Spiel. Sichere **`~/games/settlers2/S2/SAVE/`** auf dem Rechner. Übertrage nur das neue Archiv und die Prüfsummen und wiederhole Schritt 3 mit der neuen Versionsnummer. Der Installer übernimmt `dosbox.env` und alle eigenen Änderungen an `s2.conf`. Eine eigene Tastenreihenfolge stoppt das Update, damit Symbole und Druckflächen zusammenpassen.
 
 Der Installer der Vorabversion erhöht `cpu_cycles_protected` nur dann von 20000 auf 40000, wenn `s2.conf` noch exakt der Vorlage von v0.1.0 entspricht. Hast du die Datei angepasst, kannst du für flüssigeres Scrollen unter `[cpu]` selbst `cpu_cycles_protected = 40000` eintragen.
 
-Die vorige Fassung liegt in `~/settlers2/previous.*/port`. Für die Rückkehr bei geschlossenem Spiel den aktuellen Ordner `port` umbenennen und den gewünschten alten Ordner wieder als `~/settlers2/port` einsetzen.
+Die vorige Fassung liegt in `~/games/settlers2/previous.*/port`. Für die Rückkehr bei geschlossenem Spiel den aktuellen Ordner `port` umbenennen und den gewünschten alten Ordner wieder als `~/games/settlers2/port` einsetzen.
 
 Zum Deinstallieren kannst du `~/.local/share/applications/settlers2-sailfish.desktop`, den Programmordner `port`, die alten Fassungen und die Downloads entfernen. **Im Ordner `S2` liegen das Spiel und deine Spielstände.**
 

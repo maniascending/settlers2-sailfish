@@ -46,13 +46,13 @@ The installer needs the extracted files. A GOG installer alone will not work. Ke
 
 Enable [Developer mode and Remote connection](https://docs.sailfishos.org/Support/Help_Articles/Enabling_Developer_Mode/) on the unlocked phone. Connect over USB in developer mode or use a trusted Wi-Fi network. See Jolla’s SSH guides for [Linux](https://docs.sailfishos.org/Support/Help_Articles/SSH_and_SCP/SSH_and_SCP_Linux/), [macOS](https://docs.sailfishos.org/Support/Help_Articles/SSH_and_SCP/SSH_and_SCP_Mac/) and [Windows](https://docs.sailfishos.org/Support/Help_Articles/SSH_and_SCP/SSH_and_SCP_Windows/).
 
-Run these commands **on the computer** in the directory containing the downloads and `S2`. This example uses a POSIX shell and the USB address. For Wi-Fi, substitute the address shown in Developer tools. Use your Sailfish username. If you already have `~/settlers2/S2` on the phone, skip the game transfer and follow [Updates](#updates-and-saves).
+Run these commands **on the computer** in the directory containing the downloads and `S2`. This example uses a POSIX shell and the USB address. For Wi-Fi, substitute the address shown in Developer tools. Use your Sailfish username. If you already have `~/games/settlers2/S2` on the phone, skip the game transfer and follow [Updates](#updates-and-saves).
 
 ```sh
 PHONE=defaultuser@192.168.2.15
-ssh "$PHONE" 'mkdir -p ~/settlers2'
-scp -r S2 "$PHONE:settlers2/"
-scp settlers2-sailfish-0.1.1-rc.2-aarch64.tar.gz SHA256SUMS "$PHONE:settlers2/"
+ssh "$PHONE" 'mkdir -p ~/games/settlers2'
+scp -r S2 "$PHONE:games/settlers2/"
+scp settlers2-sailfish-0.1.1-rc.2-aarch64.tar.gz SHA256SUMS "$PHONE:games/settlers2/"
 ssh "$PHONE"
 ```
 
@@ -61,7 +61,7 @@ ssh "$PHONE"
 In the **phone shell** opened by the last command, run the following as your regular user. Continue only if the checksum reports `OK`.
 
 ```sh
-cd ~/settlers2
+cd ~/games/settlers2
 grep '  settlers2-sailfish-0.1.1-rc.2-aarch64.tar.gz$' SHA256SUMS | sha256sum -c -
 ```
 
@@ -69,6 +69,7 @@ grep '  settlers2-sailfish-0.1.1-rc.2-aarch64.tar.gz$' SHA256SUMS | sha256sum -c
 tar -xzf settlers2-sailfish-0.1.1-rc.2-aarch64.tar.gz
 cd settlers2-sailfish-0.1.1-rc.2
 sh install.sh --check && sh install.sh
+cd ~ && rm -rf ~/games/settlers2/settlers2-sailfish-* ~/games/settlers2/*.tar.gz ~/games/settlers2/SHA256SUMS
 ```
 
 Open **Settlers II** in the app grid. The first tap can capture the mouse. Start a free game and tap the hammer to reveal building sites. For larger targets, choose **640 × 480** in the game’s main menu. Disable Remote connection once you are done transferring files.
@@ -98,26 +99,26 @@ Open **Settlers II** in the app grid. The first tap can capture the mouse. Start
 | Symptom | What to try |
 | --- | --- |
 | Taps land too far right after switching apps | In v0.1.0, close the game and reopen it with Portrait lock on. The release candidate tracks changes to the window size automatically. Keep your existing finger offset. |
-| Near the top, taps land too high | In the release candidate, reduce `DOSBOX_TOUCH_TOP` in `~/settlers2/port/dosbox.env` and restart. The default is 30 pixels. Use 0 to disable the extra correction. |
+| Near the top, taps land too high | In the release candidate, reduce `DOSBOX_TOUCH_TOP` in `~/games/settlers2/port/dosbox.env` and restart. The default is 30 pixels. Use 0 to disable the extra correction. |
 | A swipe clicks instead | Start moving before the 450 ms fine-aim delay. Start on open terrain, away from the bottom toolbar. |
-| Buttons are missing or show text | Disconnect the controller. Check that `~/settlers2/port/overlay` contains ten BMP files. |
+| Buttons are missing or show text | Disconnect the controller. Check that `~/games/settlers2/port/overlay` contains ten BMP files. |
 | Buttons work but stay dark | Indicators read game state in Gold 1.51. In menus or on an unrecognised version they stay neutral. The hammer then sends a single keypress. |
 | Missing file or CD error | Run `sh install.sh --check` in the extracted package. Look for an extra `S2/S2` folder, mixed case or an incomplete CD transfer. |
 | Sound effects but no music | In the phone copy, the installer switches MT-32 to OPL3 and saves `DRIVERS/MDI.INI.mt32`. Check for `OPL3.MDI` and rerun the installer after replacing game data. |
 | Choppy audio | Check `pactl list short sinks`. The port requests `sink.fast` on the Jolla. If unavailable, remove the `DOSBOX_PULSE_SINK` line and try a larger `prebuffer` in `s2.conf`, e.g. 120 ms. This adds latency. |
-| Nothing opens | In the phone terminal run `~/settlers2/port/dosbox-touch --version`. Check the [runtime requirements](docs/build.md) if it reports a missing library. |
+| Nothing opens | In the phone terminal run `~/games/settlers2/port/dosbox-touch --version`. Check the [runtime requirements](docs/build.md) if it reports a missing library. |
 
 ## Calibration and customization
 
-Edit `~/settlers2/port/dosbox.env` on the phone and restart the game. The installer preserves this file across updates. For a one-off test, exported variables take precedence, e.g. `DOSBOX_TOUCH_TOP=0 ~/settlers2/port/dosbox-touch -conf ~/settlers2/port/s2.conf`.
+Edit `~/games/settlers2/port/dosbox.env` on the phone and restart the game. The installer preserves this file across updates. For a one-off test, exported variables take precedence, e.g. `DOSBOX_TOUCH_TOP=0 ~/games/settlers2/port/dosbox-touch -conf ~/games/settlers2/port/s2.conf`.
 
 - `DOSBOX_TOUCH_OFFSET` – finger offset in landscape screen pixels, horizontal and vertical. The reported touch point sits about 1 mm below and slightly left of the aimed spot; the default `8,-16` compensates for that. Adjust if taps land consistently off in one direction.
 - `DOSBOX_TOUCH_TOP` – extra upward correction for one-finger taps near the top edge of the game area, 0–64 pixels, default 30. The fingertip covers the top bevel there, so the correction helps hit small close boxes. It can also feel like taps near the top must be placed lower than the target; lower the value (or set 0) if that bothers you.
-- `DOSBOX_MOUSE_TRACE` – set to a file path to log every pointer jump with target coordinates and take a raw screenshot per jump into `~/settlers2/captures`. Useful when reporting a tap offset: it gives exact pixel numbers.
+- `DOSBOX_MOUSE_TRACE` – set to a file path to log every pointer jump with target coordinates and take a raw screenshot per jump into `~/games/settlers2/captures`. Useful when reporting a tap offset: it gives exact pixel numbers.
 
 ### Custom icon
 
-The launcher icon is `~/settlers2/port/settlers2-sailfish.png` (172×172). Replace it with your own PNG of the same size and restart the home screen to see it:
+The launcher icon is `~/games/settlers2/port/settlers2-sailfish.png` (172×172). Replace it with your own PNG of the same size and restart the home screen to see it:
 
 ```sh
 systemctl --user restart lipstick
@@ -129,11 +130,11 @@ See [docs/layout.md](docs/layout.md) for the one-folder-per-game layout conventi
 
 ## Updates and saves
 
-Close the game. Back up **`~/settlers2/S2/SAVE/`** to your computer. Copy only the new archive and checksums, then repeat step 3 using the new version. The installer keeps `dosbox.env` and any edits to `s2.conf`. It moves the previous runtime to `~/settlers2/previous.*/port`. A custom button order stops the update so the artwork and hit areas stay in sync.
+Close the game. Back up **`~/games/settlers2/S2/SAVE/`** to your computer. Copy only the new archive and checksums, then repeat step 3 using the new version. The installer keeps `dosbox.env` and any edits to `s2.conf`. It moves the previous runtime to `~/games/settlers2/previous.*/port`. A custom button order stops the update so the artwork and hit areas stay in sync.
 
 The installer changes `cpu_cycles_protected` from 20000 to 40000 only if `s2.conf` still matches the v0.1.0 default exactly. If you have edited that file, you can set `cpu_cycles_protected = 40000` under `[cpu]` yourself for smoother scrolling.
 
-To roll back, close the game, move the current `port` folder aside and move the desired previous `port` back to `~/settlers2/port`. To uninstall, remove `~/.local/share/applications/settlers2-sailfish.desktop` and the runtime and downloaded package folders. **Keep `S2` for your game and saves.**
+To roll back, close the game, move the current `port` folder aside and move the desired previous `port` back to `~/games/settlers2/port`. To uninstall, remove `~/.local/share/applications/settlers2-sailfish.desktop` and the runtime and downloaded package folders. **Keep `S2` for your game and saves.**
 
 ## Project
 

@@ -36,7 +36,7 @@ for side in left right; do
 done
 printf '%s\n' 'Installation / Anleitung' \
     "https://github.com/maniascending/settlers2-sailfish/tree/v$version" \
-    'Copy the full game to ~/settlers2/S2 first, including SAVE/MISSION.DAT.' \
+    'Copy the full game to ~/games/settlers2/S2 first, including SAVE/MISSION.DAT.' \
     'Run sh install.sh --check and then sh install.sh as your Sailfish user.' \
     'Lock Sailfish to portrait. Hold the phone with the camera on the left.' > "$bin/INSTALL.txt"
 if find "$stage" \( -type l -o -name '.DS_Store' -o -name '._*' -o -iname '*.exe' -o -iname '*.gog' -o -iname '*.ins' -o -iname '*.sav' -o -iname '*.dat' -o -name '*.so*' \) | grep .; then

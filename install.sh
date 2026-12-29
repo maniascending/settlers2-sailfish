@@ -12,7 +12,7 @@ case "$HOME" in
     /*) ;;
     *) fail 'HOME must be absolute.' ;;
 esac
-base=$HOME/settlers2
+base=$HOME/games/settlers2
 game=$base/S2
 apps=$HOME/.local/share/applications
 port=$base/port

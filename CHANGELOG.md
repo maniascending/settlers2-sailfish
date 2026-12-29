@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The installer now defaults to `~/games/settlers2/` (with `port/` and the game data inside) instead of `~/settlers2/`, following the one-folder-per-game convention in [docs/layout.md](docs/layout.md). Existing installations keep working; see docs/layout.md for migrating a legacy `~/settlers2` install. Launchers, calibration docs and the `dosbox.env` template use the new paths.
+
 ## 0.1.1-rc.2 · 2026-12-29
 
 - Harden the `dosbox.env` parser: only classic variable names are accepted, overlong lines are discarded instead of being torn into two variables.
